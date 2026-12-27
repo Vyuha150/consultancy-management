@@ -142,8 +142,7 @@ async function setupUsers() {
         const hashedPassword = await bcrypt.hash(user.password, 10);
         return {
           ...user,
-          passwordHash: hashedPassword,
-          password: undefined // Remove plain text password
+          password: hashedPassword // Login compares against this field
         };
       })
     );

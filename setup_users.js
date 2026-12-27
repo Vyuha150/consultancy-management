@@ -5,6 +5,7 @@
  */
 
 import { MongoClient } from 'mongodb';
+import bcrypt from 'bcryptjs';
 
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/edulead_crm';
 
@@ -27,7 +28,7 @@ async function setupUsers() {
       {
         name: 'Admin User',
         email: 'admin@edulead.com',
-        password: 'admin123', // In production, this should be hashed with bcrypt
+        password: await bcrypt.hash('admin123', 10),
         role: 'SUPER_ADMIN',
         status: 'ACTIVE',
         avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=admin@edulead.com',
@@ -38,7 +39,7 @@ async function setupUsers() {
       {
         name: 'John Smith',
         email: 'user@edulead.com',
-        password: 'user123', // In production, this should be hashed with bcrypt
+        password: await bcrypt.hash('user123', 10),
         role: 'COUNSELOR',
         status: 'ACTIVE',
         avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=user@edulead.com',

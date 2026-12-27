@@ -5,6 +5,7 @@
  */
 
 import type { NextApiRequest, NextApiResponse } from 'next';
+import bcrypt from 'bcryptjs';
 import { getDatabase, serializeDoc } from '../../../lib/mongodb';
 
 export default async function handler(
@@ -51,7 +52,7 @@ export default async function handler(
       const newUser = {
         name,
         email,
-        password, // In production, hash this password!
+        password: await bcrypt.hash(password, 10),
         role: role || 'TELECALLER',
         teamId: teamId || null,
         dataScope: dataScope || 'ONLY_ASSIGNED',

@@ -1,7 +1,5 @@
 
-import React, { useState, useCallback, useEffect } from 'react';
-import { AuthProvider } from './contexts/AuthContext';
-import { DataProvider } from './contexts/DataContext';
+import React, { useState, useEffect } from 'react';
 import Layout from './components/Layout';
 import Dashboard from './components/Dashboard';
 import LeadManagement from './components/LeadManagement';
@@ -17,7 +15,6 @@ import ReferralManagement from './components/ReferralManagement';
 import EmployeeProductivity from './components/EmployeeProductivity';
 import Settings from './components/Settings';
 import Login from './components/Login';
-import { MOCK_LEADS } from './constants';
 import { User, UserRole, Lead } from './types';
 
 const AppContent: React.FC = () => {
@@ -42,6 +39,14 @@ const AppContent: React.FC = () => {
     setLoading(false);
   }, []);
 
+  // Sign out when the session has expired or the account was locked
+  useEffect(() => {
+    if (!currentUser) return;
+    fetch('/api/auth/me')
+      .then(res => { if (res.status === 401) clearUser(); })
+      .catch(() => {});
+  }, [currentUser, activeTab]);
+
   const getLandingTab = (role: UserRole) => {
     switch (role) {
       case UserRole.SUPER_ADMIN:
@@ -65,7 +70,13 @@ const AppContent: React.FC = () => {
   };
 
   const handleLogout = () => {
+    fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    clearUser();
+  };
+
+  const clearUser = () => {
     setCurrentUser(null);
+    setSelectedLead(null);
     localStorage.removeItem('edulead_user');
     setActiveTab('dashboard');
   };
@@ -76,14 +87,17 @@ const AppContent: React.FC = () => {
     setActiveTab(getLandingTab(user.role));
   };
 
-  const handleLeadSelect = useCallback((lead: Lead | string) => {
-    if (typeof lead === 'string') {
-      const found = MOCK_LEADS.find(l => l.id === lead);
-      if (found) setSelectedLead(found);
-    } else {
-      setSelectedLead(lead);
-    }
-  }, []);
+  // Leads from the database use different field names from the detail panel
+  const handleLeadSelect = (lead: any) => {
+    setSelectedLead({
+      ...lead,
+      id: lead._id || lead.id || '',
+      name: lead.name || 'Unknown',
+      stage: lead.pipeline || lead.stage || 'NEW',
+      countryPreference: lead.interestedCountries || lead.countryPreference || [],
+      program: lead.interestedPrograms?.join(', ') || lead.program || 'Not specified'
+    });
+  };
 
   const renderContent = () => {
     if (!currentUser) return null;
@@ -96,7 +110,7 @@ const AppContent: React.FC = () => {
       case 'leads':
         return (
           <LeadManagement 
-            onLeadClick={(lead) => handleLeadSelect(lead.id)} 
+            onLeadClick={handleLeadSelect} 
             currentUserRole={currentUser.role}
             currentUserId={currentUser.id}
           />
@@ -177,11 +191,5 @@ const AppContent: React.FC = () => {
 };
 
 export default function App() {
-  return (
-    <AuthProvider>
-      <DataProvider>
-        <AppContent />
-      </DataProvider>
-    </AuthProvider>
-  );
+  return <AppContent />;
 }

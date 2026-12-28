@@ -223,6 +223,8 @@ const MyTasks: React.FC<MyTasksProps> = ({ currentUserRole, currentUserId }) => 
         setTasks(tasks.map(t =>
           t.id === taskId || t._id === taskId ? { ...t, status: newStatus as any } : t
         ));
+      } else {
+        alert('Failed to update task status');
       }
     } catch (error) {
       console.error('Failed to update task:', error);
@@ -322,7 +324,7 @@ const MyTasks: React.FC<MyTasksProps> = ({ currentUserRole, currentUserId }) => 
               >
                 <option value="">Unassigned</option>
                 {users.map((user) => (
-                  <option key={user.id || user._id} value={user.id || user._id}>
+                  <option key={user._id || user.id} value={user._id || user.id}>
                     {user.name}
                   </option>
                 ))}
@@ -452,7 +454,7 @@ const MyTasks: React.FC<MyTasksProps> = ({ currentUserRole, currentUserId }) => 
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {filteredAndSortedTasks.map((task) => {
-                  const taskId = task.id || task._id;
+                  const taskId = task._id || task.id;
                   const assignee = getAssigneeInfo(task.assignedTo);
                   return (
                     <tr key={taskId} className="hover:bg-slate-50 transition-colors">

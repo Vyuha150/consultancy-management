@@ -273,8 +273,8 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
         setNewLead({ name: '', email: '', phone: '', source: 'MANUAL_ENTRY', pipeline: 'NEW' });
         fetchLeads();
       } else {
-        const errorText = await response.text();
-        alert(errorText || 'Failed to create lead');
+        const data = await response.json().catch(() => null);
+        alert(data?.error || 'Failed to create lead');
       }
     } catch (err) {
       console.error('Create lead error:', err);
@@ -367,7 +367,8 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
         email: lead.email,
         phone: lead.phone,
         source: lead.source,
-        pipeline: 'NEW'
+        pipeline: 'NEW',
+        allowDuplicate: true
       };
 
       const response = await fetch('/api/leads', {
@@ -387,6 +388,29 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
       console.error('Failed to duplicate lead:', error);
       alert('Error duplicating lead');
     }
+  };
+
+  // Download the leads currently listed as a CSV file
+  const handleExport = () => {
+    const cell = (value: unknown) => {
+      let text = String(value ?? '');
+      // A leading = + - @ would run as a formula in Excel; phone numbers are safe
+      if (/^[=+\-@]/.test(text) && !/^[+-]?[\d\s()-]+$/.test(text)) text = `'${text}`;
+      return `"${text.replace(/"/g, '""')}"`;
+    };
+    const rows = filteredLeads.map((lead: any) => [
+      lead.name, lead.email, lead.phone, lead.source, lead.pipeline,
+      (lead.interestedCountries || []).join('; '), (lead.interestedPrograms || []).join('; '),
+      users.find(u => (u._id || u.id) === lead.assignedTo)?.name || '', lead.createdAt, lead.notes
+    ]);
+    const header = ['Name', 'Email', 'Phone', 'Source', 'Pipeline', 'Countries', 'Programs', 'Assigned To', 'Created', 'Notes'];
+    const csv = '\ufeff' + [header, ...rows].map(row => row.map(cell).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `leads-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
   };
 
   const getPipelineColor = (pipeline: string) => {
@@ -434,7 +458,8 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
     const missingDocs = requiredDocs.filter((key) => !docFiles[key]);
     const hasLor = lorFiles.some((file) => Boolean(file));
 
-    if (missingDocs.length > 0 || !hasLor) {
+    // When editing, documents left empty keep the files already uploaded
+    if (!editingProfile && (missingDocs.length > 0 || !hasLor)) {
       setProfileError('Please upload all required documents, including at least one LOR.');
       return;
     }
@@ -446,7 +471,7 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
       formData.append('mobile', profileData.mobile);
       formData.append('email', profileData.email);
       formData.append('aadhar', profileData.aadhar);
-      formData.append('counselorId', currentUserId);
+      if (editingProfile) formData.append('profileId', editingProfile.id);
 
       requiredDocs.forEach((key) => {
         const file = docFiles[key];
@@ -491,6 +516,17 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
   };
 
   const handleEditProfile = (profile: any) => {
+    setProfileError(null);
+    setDocFiles({
+      marksheet: null,
+      certificate: null,
+      transcript: null,
+      consolidated: null,
+      resume: null,
+      sop: null,
+      passport: null
+    });
+    setLorFiles([null]);
     setEditingProfile(profile);
     setProfileData({
       fullName: profile.fullName,
@@ -834,7 +870,7 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
               Filters
             </button>
             {isAdmin && (
-              <button className="flex items-center gap-2 px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-50 shadow-sm">
+              <button onClick={handleExport} className="flex items-center gap-2 px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-50 shadow-sm">
                 <Download size={18} />
                 Export
               </button>
@@ -1326,7 +1362,7 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
                 <div className="text-sm font-semibold text-slate-900">{selectedLead.followUpDate ? new Date(selectedLead.followUpDate).toLocaleDateString() : 'Not set'}</div>
                 <div className="text-[10px] font-bold text-slate-400 uppercase pt-2">Assigned To</div>
                 <div className="text-sm font-semibold text-slate-900">
-                  {users.find(u => (u.id || u._id) === selectedLead.assignedTo)?.name || 'Unassigned'}
+                  {users.find(u => (u._id || u.id) === selectedLead.assignedTo)?.name || 'Unassigned'}
                 </div>
               </div>
             </div>
@@ -1365,7 +1401,7 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
             >
               <option value="">Select staff member</option>
               {users.map((u) => (
-                <option key={u.id || u._id} value={u.id || u._id}>
+                <option key={u._id || u.id} value={u._id || u.id}>
                   {u.name} ({u.role})
                 </option>
               ))}

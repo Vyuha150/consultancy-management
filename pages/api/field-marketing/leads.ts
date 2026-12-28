@@ -6,14 +6,13 @@
  * DELETE /api/field-marketing/leads/[id] - Delete lead
  */
 
-import type { NextApiRequest, NextApiResponse } from 'next';
+import { ADMINS, withAuth } from '../../../lib/auth';
+import { createLead } from '../../../lib/leads';
+import { isPhone, pick } from '../../../lib/validation';
 import { ObjectId } from 'mongodb';
 import { getDatabase, serializeDoc } from '../../../lib/mongodb';
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
+export default withAuth(async (req, res) => {
   if (req.method === 'GET') {
     try {
       const db = await getDatabase();
@@ -31,10 +30,14 @@ export default async function handler(
     }
   } else if (req.method === 'POST') {
     try {
-      const { name, phone, location, eventTag, interest, followUpDate, notes } = req.body;
+      const { name, phone, location, eventTag, interest, followUpDate, notes, assignedTo } = req.body;
 
       if (!name || !phone) {
         return res.status(400).json({ error: 'Name and phone are required' });
+      }
+
+      if (!isPhone(phone)) {
+        return res.status(400).json({ error: 'Phone number is not valid' });
       }
 
       const db = await getDatabase();
@@ -48,12 +51,26 @@ export default async function handler(
         interest,
         followUpDate,
         notes,
+        assignedTo: assignedTo || null,
         status: 'NEW',
         createdAt: new Date(),
         updatedAt: new Date()
       };
 
       const result = await leadsCollection.insertOne(newLead);
+
+      // Also add it to the main pipeline; an existing lead with this phone is left as it is
+      await createLead(db, {
+        name,
+        phone,
+        email: `${String(phone).replace(/\D/g, '')}@noemail.local`,
+        source: 'FIELD_MARKETING',
+        interestLevel: interest,
+        location,
+        notes,
+        followUpDate,
+        assignedTo
+      });
 
       res.status(201).json(serializeDoc({
         _id: result.insertedId,
@@ -66,7 +83,7 @@ export default async function handler(
   } else if (req.method === 'PATCH') {
     try {
       const { id } = req.query;
-      const updates = req.body;
+      const updates = pick(req.body, ['name', 'phone', 'location', 'eventTag', 'interest', 'followUpDate', 'notes', 'status', 'assignedTo']);
 
       if (!id || typeof id !== 'string') {
         return res.status(400).json({ error: 'Lead ID is required' });
@@ -121,4 +138,4 @@ export default async function handler(
   } else {
     res.status(405).json({ error: 'Method not allowed' });
   }
-}
+}, [...ADMINS, 'FIELD_MARKETING']);

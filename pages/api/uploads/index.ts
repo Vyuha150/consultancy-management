@@ -3,7 +3,7 @@
  * POST /api/uploads - Handle file uploads (CSV/XLS/XLSX)
  */
 
-import type { NextApiRequest, NextApiResponse } from 'next';
+import { DASHBOARD_ROLES, withAuth } from '../../../lib/auth';
 import { IncomingForm } from 'formidable';
 import fs from 'fs';
 import os from 'os';
@@ -18,18 +18,30 @@ export const config = {
   },
 };
 
-interface ParsedRow {
-  name?: string;
-  phone?: string;
-  location?: string;
-  interestLevel?: string;
-  remarks?: string;
-}
+type ParsedRow = Record<string, unknown>;
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
+// Accepted column headings, compared in lower case with spaces and punctuation removed
+const COLUMNS: Record<string, string[]> = {
+  name: ['name', 'fullname', 'studentname', 'leadname', 'student'],
+  phone: ['phone', 'phonenumber', 'phoneno', 'mobile', 'mobilenumber', 'mobileno', 'contact', 'contactnumber', 'whatsapp'],
+  email: ['email', 'emailid', 'emailaddress', 'mail'],
+  location: ['location', 'city', 'place', 'address'],
+  interestLevel: ['interestlevel', 'interest'],
+  remarks: ['remarks', 'remark', 'notes', 'comments']
+};
+
+const readColumns = (row: ParsedRow) => {
+  const byHeading = new Map(
+    Object.entries(row).map(([heading, value]) => [heading.toLowerCase().replace(/[^a-z]/g, ''), value])
+  );
+  const read = (field: string) => {
+    const heading = COLUMNS[field].find(h => byHeading.has(h));
+    return heading ? String(byHeading.get(heading) ?? '').trim() : '';
+  };
+  return { name: read('name'), phone: read('phone'), email: read('email'), location: read('location'), interestLevel: read('interestLevel'), remarks: read('remarks') };
+};
+
+export default withAuth(async (req, res) => {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
@@ -69,6 +81,7 @@ export default async function handler(
             const records = parse(fileContent, {
               columns: true,
               skip_empty_lines: true,
+              bom: true,
             }) as ParsedRow[];
             rows = records;
           } else if (['.xlsx', '.xls'].includes(ext)) {
@@ -83,16 +96,18 @@ export default async function handler(
           }
 
           // Clean and format rows
-          const formattedRows = rows.map((row) => ({
-            name: row.name?.toString().trim() || '',
-            phone: row.phone?.toString().trim() || '',
-            location: row.location?.toString().trim() || '',
-            interestLevel: row.interestLevel?.toString().toUpperCase() || 'COLD',
-            remarks: row.remarks?.toString().trim() || '',
+          const formattedRows = rows.map(readColumns).filter(row => row.name || row.phone).map((row) => ({
+            ...row,
+            interestLevel: ['HOT', 'WARM', 'COLD'].includes(row.interestLevel.toUpperCase()) ? row.interestLevel.toUpperCase() : 'COLD',
             callStatus: 'NOT_CALLED',
             isPotential: false,
             isConverted: false,
           }));
+
+          if (!formattedRows.some(row => row.phone)) {
+            fs.unlinkSync(uploadedFile.filepath);
+            return resolve(res.status(400).json({ error: 'No usable rows found. The first row must have column headings, including Name and Phone.' }));
+          }
 
           const db = await getDatabase();
           const uploadResult = await db.collection('uploadSessions').insertOne({
@@ -124,4 +139,4 @@ export default async function handler(
     console.error('Upload API error:', error);
     return res.status(500).json({ error: 'Internal server error' });
   }
-}
+}, DASHBOARD_ROLES);

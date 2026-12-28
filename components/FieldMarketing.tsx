@@ -178,7 +178,8 @@ const FieldMarketing: React.FC<FieldMarketingProps> = ({ currentUserRole }) => {
           fetchLeads();
         }, 2000);
       } else {
-        alert('Failed to save lead');
+        const data = await response.json().catch(() => null);
+        alert(data?.error || 'Failed to save lead');
       }
     } catch (error) {
       console.error('Failed to save lead:', error);
@@ -240,7 +241,7 @@ const FieldMarketing: React.FC<FieldMarketingProps> = ({ currentUserRole }) => {
       });
 
       if (response.ok) {
-        setLeads(leads.filter(l => (l.id || l._id) !== leadId));
+        setLeads(leads.filter(l => (l._id || l.id) !== leadId));
       }
     } catch (error) {
       console.error('Failed to delete lead:', error);
@@ -251,7 +252,7 @@ const FieldMarketing: React.FC<FieldMarketingProps> = ({ currentUserRole }) => {
   const filteredLeads = leads.filter(lead =>
     lead.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
     lead.phone.includes(searchTerm) ||
-    lead.location.toLowerCase().includes(searchTerm.toLowerCase())
+    (lead.location || '').toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   if (showSuccess) {
@@ -548,7 +549,7 @@ const FieldMarketing: React.FC<FieldMarketingProps> = ({ currentUserRole }) => {
                   </thead>
                   <tbody className="divide-y divide-slate-200">
                     {filteredLeads.map((lead) => {
-                      const leadId = lead.id || lead._id;
+                      const leadId = lead._id || lead.id;
                       return (
                         <tr key={leadId} className="hover:bg-slate-50 transition-colors">
                           <td className="px-6 py-4">

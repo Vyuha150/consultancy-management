@@ -3,7 +3,7 @@
  * GET /api/counselor-profile/doc/:id - Download a counselor document
  */
 
-import type { NextApiRequest, NextApiResponse } from 'next';
+import { withAuth } from '../../../../lib/auth';
 import { ObjectId } from 'mongodb';
 import { getDatabase } from '../../../../lib/mongodb';
 
@@ -19,7 +19,7 @@ const getPreferredCollection = async (db: any, names: string[]) => {
   return names[0];
 };
 
-export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+export default withAuth(async (req, res, user) => {
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
@@ -32,17 +32,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     const db = await getDatabase();
     const docCollection = await getPreferredCollection(db, DOC_COLLECTIONS);
-    
-    console.log('[COUNSELOR-DOC] Downloading from collection:', docCollection);
 
     const doc = await db.collection(docCollection).findOne({ _id: new ObjectId(id) });
 
-    if (!doc) {
-      console.log('[COUNSELOR-DOC] Document not found:', id);
+    if (!doc || (user.role !== 'SUPER_ADMIN' && doc.counselorId !== user.id)) {
+
       return res.status(404).json({ error: 'Document not found' });
     }
-
-    console.log('[COUNSELOR-DOC] Found document:', { id, fileName: doc.fileName, size: doc.size });
 
     const fileName = safeFileName(doc.fileName || 'document');
     const mimeType = doc.mimeType || 'application/octet-stream';
@@ -63,4 +59,4 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     console.error('Document download error:', error);
     return res.status(500).json({ error: 'Internal server error' });
   }
-}
+}, ['SUPER_ADMIN', 'COUNSELOR']);

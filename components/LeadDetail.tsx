@@ -37,13 +37,44 @@ const LeadDetail: React.FC<LeadDetailProps> = ({ lead, onClose }) => {
   const [activeTab, setActiveTab] = useState<'profile' | 'preferences' | 'timeline' | 'ai'>('profile');
   const [suggestion, setSuggestion] = useState<string | null>(null);
   const [loadingSuggestion, setLoadingSuggestion] = useState(false);
+  const [assigneeName, setAssigneeName] = useState(lead.assignedTo ? 'Loading...' : 'Unassigned');
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
+  const [stage, setStage] = useState(lead.stage);
+
+  const changeStage = async (newStage: LeadStage) => {
+    setIsUpdatingStatus(true);
+    try {
+      const response = await fetch(`/api/leads/${lead.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pipeline: newStage })
+      });
+      if (response.ok) {
+        setStage(newStage);
+      } else {
+        const data = await response.json().catch(() => null);
+        alert(data?.error || 'Failed to update the lead');
+      }
+    } catch (error) {
+      alert('Failed to update the lead');
+    } finally {
+      setIsUpdatingStatus(false);
+    }
+  };
 
   useEffect(() => {
     if (activeTab === 'ai') {
       fetchAISuggestion();
     }
   }, [activeTab]);
+
+  useEffect(() => {
+    if (!lead.assignedTo) return;
+    fetch('/api/users')
+      .then(res => (res.ok ? res.json() : []))
+      .then((users: any[]) => setAssigneeName(users.find(u => u._id === lead.assignedTo)?.name || 'Unknown'))
+      .catch(() => setAssigneeName('Unknown'));
+  }, [lead.assignedTo]);
 
   const fetchAISuggestion = async () => {
     setLoadingSuggestion(true);
@@ -77,8 +108,8 @@ const LeadDetail: React.FC<LeadDetailProps> = ({ lead, onClose }) => {
           <div className="space-y-1">
             <h2 className="text-2xl font-black text-slate-900 leading-none">{lead.name}</h2>
             <div className="flex items-center gap-2">
-              <span className={`text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full ${getStageColor(lead.stage)}`}>
-                {lead.stage}
+              <span className={`text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full ${getStageColor(stage)}`}>
+                {stage}
               </span>
               <span className="text-xs text-slate-400 font-bold">• Lead ID: {lead.id.toUpperCase()}</span>
             </div>
@@ -191,12 +222,12 @@ const LeadDetail: React.FC<LeadDetailProps> = ({ lead, onClose }) => {
               <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm flex items-center justify-between">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center font-bold text-slate-500">
-                    {lead.assignedTo ? 'L' : '?'}
+                    {lead.assignedTo ? assigneeName.charAt(0) : '?'}
                   </div>
                   <div>
                     <div className="text-xs font-bold text-slate-900">Current Owner</div>
                     <div className="text-[10px] text-indigo-600 font-bold uppercase tracking-widest">
-                      {lead.assignedTo === 'u4' ? 'Lisa Counselor' : lead.assignedTo === 'u3' ? 'John Caller' : 'Unassigned'}
+                      {assigneeName}
                     </div>
                   </div>
                 </div>
@@ -369,7 +400,7 @@ const LeadDetail: React.FC<LeadDetailProps> = ({ lead, onClose }) => {
            <input 
              type="date" 
              className="flex-1 bg-slate-50 border border-slate-100 rounded-xl px-4 py-3 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-             defaultValue={lead.followUpDate}
+             defaultValue={lead.followUpDate ? String(lead.followUpDate).slice(0, 10) : ''}
            />
            <input 
              type="time" 
@@ -381,13 +412,13 @@ const LeadDetail: React.FC<LeadDetailProps> = ({ lead, onClose }) => {
 
       {/* Footer Conversion Actions */}
       <div className="p-6 bg-slate-900 flex gap-2 shrink-0 overflow-x-auto no-scrollbar">
-        <button className="flex-1 flex items-center justify-center gap-2 py-3 bg-indigo-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-500 transition-all whitespace-nowrap min-w-[120px]">
+        <button onClick={() => changeStage(LeadStage.QUALIFIED)} disabled={isUpdatingStatus} className="disabled:opacity-60 flex-1 flex items-center justify-center gap-2 py-3 bg-indigo-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-500 transition-all whitespace-nowrap min-w-[120px]">
           <CheckCircle size={14} /> Qualify Lead
         </button>
-        <button className="flex-1 flex items-center justify-center gap-2 py-3 bg-emerald-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-emerald-500 transition-all whitespace-nowrap min-w-[120px]">
+        <button onClick={() => changeStage(LeadStage.CONVERTED)} disabled={isUpdatingStatus} className="disabled:opacity-60 flex-1 flex items-center justify-center gap-2 py-3 bg-emerald-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-emerald-500 transition-all whitespace-nowrap min-w-[120px]">
           <GraduationCap size={14} /> Converted
         </button>
-        <button className="flex-1 flex items-center justify-center gap-2 py-3 bg-slate-800 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-700 transition-all whitespace-nowrap min-w-[120px]">
+        <button onClick={() => changeStage(LeadStage.LOST)} disabled={isUpdatingStatus} className="disabled:opacity-60 flex-1 flex items-center justify-center gap-2 py-3 bg-slate-800 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-700 transition-all whitespace-nowrap min-w-[120px]">
           <XCircle size={14} /> Mark Lost
         </button>
       </div>

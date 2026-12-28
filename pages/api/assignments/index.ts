@@ -4,24 +4,23 @@
  * POST /api/assignments - Create a new assignment
  */
 
-import type { NextApiRequest, NextApiResponse } from 'next';
+import { DASHBOARD_ROLES, withAuth } from '../../../lib/auth';
+import { isDate } from '../../../lib/validation';
 import { getDatabase } from '../../../lib/mongodb';
 import { ObjectId } from 'mongodb';
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
+export default withAuth(async (req, res) => {
   try {
     const db = await getDatabase();
     const assignmentsCollection = db.collection('assignments');
 
     if (req.method === 'GET') {
-      const { assignedTo, status } = req.query;
+      const { assignedTo, status, priority } = req.query;
 
       const query: any = {};
-      if (assignedTo) query.assignedTo = assignedTo;
-      if (status) query.status = status;
+      if (assignedTo) query.assignedTo = String(assignedTo);
+      if (status) query.status = String(status);
+      if (priority) query.priority = String(priority);
 
       const assignments = await assignmentsCollection
         .find(query)
@@ -53,6 +52,10 @@ export default async function handler(
         return res.status(400).json({ error: 'Lead name and assigned user name are required' });
       }
 
+      if (dueDate && !isDate(dueDate)) {
+        return res.status(400).json({ error: 'Due date is not a valid date' });
+      }
+
       const newAssignment = {
         leadId: leadId || '',
         leadName,
@@ -69,7 +72,7 @@ export default async function handler(
       const result = await assignmentsCollection.insertOne(newAssignment);
 
       // Update lead to mark as assigned only if leadId is a valid ObjectId
-      if (leadId && ObjectId.isValid(leadId)) {
+      if (assignedTo && leadId && ObjectId.isValid(leadId)) {
         try {
           await db.collection('leads').updateOne(
             { _id: new ObjectId(leadId) },
@@ -116,4 +119,4 @@ export default async function handler(
     console.error('Assignments API error:', error);
     return res.status(500).json({ error: 'Internal server error' });
   }
-}
+}, DASHBOARD_ROLES);

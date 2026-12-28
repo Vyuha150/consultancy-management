@@ -24,6 +24,10 @@ Create `.env.local`:
 ```env
 MONGODB_URI=mongodb://localhost:27017/edulead_crm
 DB_NAME=edulead_crm
+# Optional: key that signs login sessions (derived from MONGODB_URI when not set)
+SESSION_SECRET=
+# Optional: address of the WhatsApp/LinkedIn bot server
+AI_AGENT_API_URL=
 ```
 
 ### 4️⃣ Start Development Server

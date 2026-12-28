@@ -210,7 +210,7 @@ const ProjectAssignmentCenter: React.FC<ProjectAssignmentCenterProps> = ({ onLea
       assignedToName: assignment.assignedToName,
       priority: assignment.priority,
       notes: assignment.notes,
-      dueDate: assignment.dueDate
+      dueDate: assignment.dueDate ? String(assignment.dueDate).slice(0, 10) : ''
     });
     setShowAssignmentModal(true);
     setOpenDropdown(null);
@@ -253,6 +253,7 @@ const ProjectAssignmentCenter: React.FC<ProjectAssignmentCenterProps> = ({ onLea
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             assignedTo: assignmentForm.assignedTo,
+            assignedToName: assignmentForm.assignedToName,
             priority: assignmentForm.priority,
             notes: assignmentForm.notes,
             dueDate: assignmentForm.dueDate
@@ -354,13 +355,15 @@ const ProjectAssignmentCenter: React.FC<ProjectAssignmentCenterProps> = ({ onLea
     }
   };
 
-  const handleViewLead = (leadId: string) => {
-    if (onLeadClick) {
-      const lead = leads.find(l => (l._id || l.id) === leadId);
-      if (lead) {
-        onLeadClick(lead);
-        setOpenDropdown(null);
-      }
+  // Load the lead fresh, since its owner or stage may have changed since the list was fetched
+  const handleViewLead = async (leadId: string) => {
+    if (!onLeadClick) return;
+    setOpenDropdown(null);
+    const response = await fetch(`/api/leads/${leadId}`).catch(() => null);
+    if (response?.ok) {
+      onLeadClick(await response.json());
+    } else {
+      alert('This lead is no longer in the system');
     }
   };
 
@@ -400,7 +403,11 @@ const ProjectAssignmentCenter: React.FC<ProjectAssignmentCenterProps> = ({ onLea
           <h1 className="text-3xl font-black text-slate-900 uppercase tracking-widest">Assignments</h1>
           <p className="text-xs text-slate-400 font-bold mt-1">Manage lead assignments and track progress</p>
         </div>
-        <button className="flex items-center gap-2 px-6 py-3 bg-indigo-600 text-white rounded-xl font-bold hover:bg-indigo-700 shadow-lg shadow-indigo-100" onClick={() => setShowAssignmentModal(true)}>
+        <button className="flex items-center gap-2 px-6 py-3 bg-indigo-600 text-white rounded-xl font-bold hover:bg-indigo-700 shadow-lg shadow-indigo-100" onClick={() => {
+          setEditingAssignment(null);
+          setAssignmentForm({ leadId: '', leadName: '', assignedTo: '', assignedToName: '', priority: 'MEDIUM', notes: '', dueDate: '' });
+          setShowAssignmentModal(true);
+        }}>
           <Plus size={18} />
           New Assignment
         </button>

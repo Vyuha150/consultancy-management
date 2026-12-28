@@ -184,7 +184,7 @@ const EmployeeProductivity: React.FC = () => {
 
   const enrichedEmployees = useMemo(() => {
     return employees.map((u: any) => {
-      const userId = u.id || u._id;
+      const userId = u._id || u.id;
       const userTasks = tasks.filter((t: any) => t.assignedTo === userId);
       const completedCount = userTasks.filter((t: any) => t.status === 'COMPLETED').length;
       const pendingCount = userTasks.filter((t: any) => t.status === 'ASSIGNED').length;
@@ -207,7 +207,7 @@ const EmployeeProductivity: React.FC = () => {
     });
   }, [employees, tasks]);
 
-  const selectedEmployee = useMemo(() => enrichedEmployees.find(u => (u.id || u._id) === selectedUserId), [selectedUserId, enrichedEmployees]);
+  const selectedEmployee = useMemo(() => enrichedEmployees.find(u => (u._id || u.id) === selectedUserId), [selectedUserId, enrichedEmployees]);
   const selectedStats = useMemo(() => selectedEmployee?.stats, [selectedEmployee]);
 
   const sortedAndFilteredEmployees = useMemo(() => {
@@ -300,6 +300,9 @@ const EmployeeProductivity: React.FC = () => {
       if (response.ok) {
         alert('Task completed successfully!');
         fetchTasks();
+      } else {
+        const data = await response.json().catch(() => null);
+        alert(data?.error || 'The change could not be saved');
       }
     } catch (error) {
       console.error('Failed to complete task:', error);
@@ -322,6 +325,9 @@ const EmployeeProductivity: React.FC = () => {
         alert('Task rescheduled successfully!');
         fetchTasks();
         setRescheduleModal(null);
+      } else {
+        const data = await response.json().catch(() => null);
+        alert(data?.error || 'The change could not be saved');
       }
     } catch (error) {
       console.error('Failed to reschedule task:', error);
@@ -342,6 +348,9 @@ const EmployeeProductivity: React.FC = () => {
       if (response.ok) {
         alert('Task marked for reassignment!');
         fetchTasks();
+      } else {
+        const data = await response.json().catch(() => null);
+        alert(data?.error || 'The change could not be saved');
       }
     } catch (error) {
       console.error('Failed to reassign task:', error);
@@ -366,6 +375,9 @@ const EmployeeProductivity: React.FC = () => {
         alert('Note added successfully!');
         fetchTasks();
         setNoteModal(null);
+      } else {
+        const data = await response.json().catch(() => null);
+        alert(data?.error || 'The change could not be saved');
       }
     } catch (error) {
       console.error('Failed to add note:', error);
@@ -388,6 +400,9 @@ const EmployeeProductivity: React.FC = () => {
         alert('Load rebalanced successfully!');
         fetchEmployees();
         setRebalanceModal(null);
+      } else {
+        const data = await response.json().catch(() => null);
+        alert(data?.error || 'The change could not be saved');
       }
     } catch (error) {
       console.error('Failed to rebalance load:', error);
@@ -410,6 +425,9 @@ const EmployeeProductivity: React.FC = () => {
         alert(`Access ${lockModal.locked ? 'locked' : 'unlocked'} successfully!`);
         fetchEmployees();
         setLockModal(null);
+      } else {
+        const data = await response.json().catch(() => null);
+        alert(data?.error || 'The change could not be saved');
       }
     } catch (error) {
       console.error('Failed to update lock status:', error);
@@ -503,7 +521,7 @@ const EmployeeProductivity: React.FC = () => {
       {/* 2. EMPLOYEE CARDS GRID */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
       {sortedAndFilteredEmployees.map(user => {
-          const userId = user.id || user._id;
+          const userId = user._id || user.id;
           const stats = normalizeStats(user.stats);
           const completionRate = stats.completedTasks + stats.pendingTasks > 0 ? Math.round((stats.completedTasks / (stats.completedTasks + stats.pendingTasks)) * 100) : 0;
 
@@ -645,7 +663,7 @@ const EmployeeProductivity: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {sortedAndFilteredEmployees.map(user => {
-                const userId = user.id || user._id;
+                const userId = user._id || user.id;
                 const stats = normalizeStats(user.stats);
                 const activeProjectCount = getActiveProjectCount(userId);
                 return (
@@ -704,11 +722,11 @@ const EmployeeProductivity: React.FC = () => {
                              <Sliders size={14} />
                           </button>
                           <button 
-                            onClick={() => setLockModal({ userId, locked: true })}
+                            onClick={() => setLockModal({ userId, locked: !user.isLocked })}
                             className="p-2 bg-white border border-slate-200 rounded-lg text-slate-400 hover:text-rose-600 hover:border-rose-200 transition-all shadow-sm" 
-                            title="Lock Access"
+                            title={user.isLocked ? 'Unlock Access' : 'Lock Access'}
                           >
-                             <Lock size={14} />
+                             <Lock size={14} className={user.isLocked ? 'text-rose-600' : ''} />
                           </button>
                        </div>
                     </td>

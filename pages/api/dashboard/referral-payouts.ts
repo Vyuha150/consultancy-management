@@ -3,13 +3,10 @@
  * GET /api/dashboard/referral-payouts
  */
 
-import type { NextApiRequest, NextApiResponse } from 'next';
+import { DASHBOARD_ROLES, withAuth } from '../../../lib/auth';
 import { getDatabase, serializeDoc } from '../../../lib/mongodb';
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
+export default withAuth(async (req, res) => {
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
@@ -35,7 +32,7 @@ export default async function handler(
       const conversions = await db.collection('leads').countDocuments({
         source: 'REFERRAL',
         referralAgentId: agentId,
-        stage: 'CONVERTED',
+        pipeline: 'CONVERTED',
         createdAt: { $gte: startOfMonth }
       });
       
@@ -69,4 +66,4 @@ export default async function handler(
     console.error('Referral payouts error:', error);
     res.status(500).json({ error: 'Failed to fetch referral payouts' });
   }
-}
+}, DASHBOARD_ROLES);

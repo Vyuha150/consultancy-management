@@ -3,13 +3,10 @@
  * GET /api/dashboard/staff-performance
  */
 
-import type { NextApiRequest, NextApiResponse } from 'next';
+import { DASHBOARD_ROLES, withAuth } from '../../../lib/auth';
 import { getDatabase, serializeDoc } from '../../../lib/mongodb';
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
+export default withAuth(async (req, res) => {
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
@@ -25,7 +22,7 @@ export default async function handler(
     const performance = [];
     
     for (const user of users) {
-      const userId = user._id;
+      const userId = user._id.toString();
       
       // Count completed tasks
       const completed = await db.collection('tasks').countDocuments({
@@ -55,4 +52,4 @@ export default async function handler(
     console.error('Staff performance error:', error);
     res.status(500).json({ error: 'Failed to fetch staff performance' });
   }
-}
+}, DASHBOARD_ROLES);

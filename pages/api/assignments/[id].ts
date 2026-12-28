@@ -4,14 +4,12 @@
  * DELETE /api/assignments/[id] - Delete an assignment
  */
 
-import type { NextApiRequest, NextApiResponse } from 'next';
+import { ADMINS, withAuth } from '../../../lib/auth';
+import { isDate } from '../../../lib/validation';
 import { getDatabase } from '../../../lib/mongodb';
 import { ObjectId } from 'mongodb';
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
+export default withAuth(async (req, res) => {
   try {
     const { id } = req.query;
     
@@ -26,26 +24,41 @@ export default async function handler(
     if (req.method === 'PATCH') {
       const { status, priority, notes, dueDate, assignedTo, assignedToName } = req.body;
 
+      if (dueDate && !isDate(dueDate)) {
+        return res.status(400).json({ error: 'Due date is not a valid date' });
+      }
+
       const updateData: any = {};
-      if (status) updateData.status = status;
+      if (status) {
+        updateData.status = status;
+        updateData.completedAt = status === 'COMPLETED' ? new Date() : null;
+      }
       if (priority) updateData.priority = priority;
       if (notes !== undefined) updateData.notes = notes;
-      if (dueDate !== undefined) updateData.dueDate = dueDate;
+      if (dueDate !== undefined) updateData.dueDate = dueDate ? new Date(dueDate) : null;
       if (assignedTo) updateData.assignedTo = assignedTo;
       if (assignedToName) updateData.assignedToName = assignedToName;
       updateData.updatedAt = new Date();
 
-      const result = await assignmentsCollection.findOneAndUpdate(
+      // The driver returns the document itself (null when nothing matched)
+      const assignment = await assignmentsCollection.findOneAndUpdate(
         { _id: new ObjectId(id) },
         { $set: updateData },
         { returnDocument: 'after' }
       );
 
-      if (!result.value) {
+      if (!assignment) {
         return res.status(404).json({ error: 'Assignment not found' });
       }
 
-      const assignment = result.value;
+      // A reassigned lead belongs to the new owner
+      if (assignedTo && ObjectId.isValid(assignment.leadId)) {
+        await db.collection('leads').updateOne(
+          { _id: new ObjectId(assignment.leadId) },
+          { $set: { assignedTo, updatedAt: new Date() } }
+        );
+      }
+
       return res.status(200).json({
         _id: assignment._id.toString(),
         id: assignment._id.toString(),
@@ -80,4 +93,4 @@ export default async function handler(
     console.error('Error:', error);
     return res.status(500).json({ error: 'Internal server error' });
   }
-}
+}, ADMINS);

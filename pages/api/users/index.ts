@@ -4,14 +4,12 @@
  * POST /api/users - Create a new user
  */
 
-import type { NextApiRequest, NextApiResponse } from 'next';
+import { ADMINS, ROLES, withAuth } from '../../../lib/auth';
+import { escapeRegex, isEmail } from '../../../lib/validation';
 import bcrypt from 'bcryptjs';
 import { getDatabase, serializeDoc } from '../../../lib/mongodb';
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
+export default withAuth(async (req, res, user) => {
   if (req.method === 'GET') {
     try {
       const db = await getDatabase();
@@ -19,12 +17,12 @@ export default async function handler(
       
       const query: any = {};
       
-      if (role) query.role = role;
-      if (status) query.status = status;
+      if (role) query.role = String(role);
+      if (status) query.status = String(status);
       
       const users = await db.collection('users')
         .find(query)
-        .project({ password: 0 })
+        .project({ password: 0, passwordHash: 0 })
         .toArray();
       
       res.status(200).json(serializeDoc(users));
@@ -35,15 +33,31 @@ export default async function handler(
   } else if (req.method === 'POST') {
     try {
       const db = await getDatabase();
-      const { name, email, password, role, teamId, dataScope, status } = req.body;
+      const { name, password, role, teamId, dataScope, status } = req.body;
+      const email = String(req.body.email || '').trim().toLowerCase();
 
       // Validation
       if (!name || !email || !password) {
         return res.status(400).json({ message: 'Name, email, and password are required' });
       }
 
-      // Check if user already exists
-      const existingUser = await db.collection('users').findOne({ email });
+      if (!isEmail(email)) {
+        return res.status(400).json({ message: 'Email address is not valid' });
+      }
+      if (typeof password !== 'string' || password.length < 6) {
+        return res.status(400).json({ message: 'Password must be at least 6 characters' });
+      }
+      if (role && !ROLES.includes(role)) {
+        return res.status(400).json({ message: 'Unknown role' });
+      }
+      if (role === 'SUPER_ADMIN' && user.role !== 'SUPER_ADMIN') {
+        return res.status(403).json({ message: 'Only a Super Admin can create another Super Admin' });
+      }
+
+      // Check if user already exists (any letter case)
+      const existingUser = await db.collection('users').findOne({
+        email: { $regex: `^${escapeRegex(email)}$`, $options: 'i' }
+      });
       if (existingUser) {
         return res.status(400).json({ message: 'User with this email already exists' });
       }
@@ -77,4 +91,4 @@ export default async function handler(
   } else {
     return res.status(405).json({ error: 'Method not allowed' });
   }
-}
+}, { POST: ADMINS });

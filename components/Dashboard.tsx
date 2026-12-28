@@ -23,13 +23,14 @@ const PIPELINE_LABELS_MAP: Record<string, string> = {
   CONVERTED: 'Converted',
 };
 
-const SOURCE_ORDER_IDS = ['TELECALLER_SHEET', 'WHATSAPP_AI', 'SOCIAL_MEDIA', 'FIELD_MARKETING', 'REFERRAL'];
+const SOURCE_ORDER_IDS = ['TELECALLER_SHEET', 'WHATSAPP_AI', 'SOCIAL_MEDIA', 'FIELD_MARKETING', 'REFERRAL', 'OTHER'];
 const SOURCE_DISPLAY_MAP: Record<string, string> = {
   TELECALLER_SHEET: 'Telecaller',
   WHATSAPP_AI: 'WhatsApp AI',
   SOCIAL_MEDIA: 'Social Ads',
   FIELD_MARKETING: 'Field Mkt',
   REFERRAL: 'Referrals',
+  OTHER: 'Other',
 };
 
 const StatCard = ({ title, value, subValue, icon: Icon, trend, trendType, color = "indigo" }: any) => (
@@ -56,6 +57,9 @@ const Dashboard: React.FC = () => {
   const [tasks, setTasks] = useState<any[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
   const [employees, setEmployees] = useState<any[]>([]);
+  const [referralPayouts, setReferralPayouts] = useState<any[]>([]);
+  const [aiResponseRate, setAiResponseRate] = useState<number | null>(null);
+  const [funnelRange, setFunnelRange] = useState<'all' | 'week' | 'month' | 'year'>('all');
   const [loading, setLoading] = useState(true);
   const [showAssignmentModal, setShowAssignmentModal] = useState(false);
   const [assignmentLoading, setAssignmentLoading] = useState(false);
@@ -81,11 +85,13 @@ const Dashboard: React.FC = () => {
   const fetchAllData = async () => {
     setLoading(true);
     try {
-      const [leadsRes, tasksRes, projectsRes, employeesRes] = await Promise.all([
+      const [leadsRes, tasksRes, projectsRes, employeesRes, payoutsRes, statsRes] = await Promise.all([
         fetch('/api/leads'),
         fetch('/api/tasks'),
         fetch('/api/projects'),
-        fetch('/api/employees')
+        fetch('/api/employees'),
+        fetch('/api/dashboard/referral-payouts'),
+        fetch('/api/dashboard/stats')
       ]);
 
       const leadsData = leadsRes.ok ? await leadsRes.json() : [];
@@ -97,6 +103,8 @@ const Dashboard: React.FC = () => {
       setTasks(Array.isArray(tasksData) ? tasksData : []);
       setProjects(Array.isArray(projectsData) ? projectsData : []);
       setEmployees(Array.isArray(employeesData) ? employeesData : []);
+      setReferralPayouts(payoutsRes.ok ? await payoutsRes.json() : []);
+      setAiResponseRate(statsRes.ok ? (await statsRes.json()).aiResponseRate : null);
     } catch (error) {
       console.error('Failed to fetch dashboard data:', error);
     } finally {
@@ -191,7 +199,8 @@ const Dashboard: React.FC = () => {
             phone: row.phone || '',
             source: 'TELECALLER_SHEET',
             pipeline: 'NEW',
-            interestedCountries: row.location ? [row.location] : [],
+            location: row.location || '',
+            interestLevel: row.interestLevel,
             interestedPrograms: [],
             notes: row.remarks || ''
           };
@@ -234,8 +243,8 @@ const Dashboard: React.FC = () => {
     const activeTasks = tasks.filter((t: any) => t.status === 'IN_PROGRESS' || t.status === 'ASSIGNED').length;
     const overdueTasks = tasks.filter((t: any) => t.status === 'OVERDUE').length;
     const completedTasks = tasks.filter((t: any) => t.status === 'COMPLETED').length;
-    const conversionRate = leads.length > 0 ? Math.round((leads.filter((l: any) => l.status === 'CONVERTED').length / leads.length) * 100) : 0;
-    const aiResponseRate = 95;
+    const conversionRate = leads.length > 0 ? Math.round((leads.filter((l: any) => (l.pipeline || l.stage) === 'CONVERTED').length / leads.length) * 100) : 0;
+    const latest = Math.max(0, ...leads.map((l: any) => new Date(l.createdAt).getTime() || 0));
 
     return {
       leadsToday,
@@ -243,7 +252,7 @@ const Dashboard: React.FC = () => {
       activeTasks,
       overdueTasks,
       conversionRate,
-      aiResponseRate
+      lastLead: latest ? `Last lead: ${new Date(latest).toLocaleString()}` : 'No leads yet'
     };
   }, [leads, tasks]);
 
@@ -252,7 +261,15 @@ const Dashboard: React.FC = () => {
     const stageCounts = new Map<string, number>();
     PIPELINE_ORDER.forEach(stage => stageCounts.set(stage, 0));
 
-    leads.forEach((lead: any) => {
+    const now = new Date();
+    const from = {
+      all: 0,
+      week: now.getTime() - 7 * 24 * 60 * 60 * 1000,
+      month: new Date(now.getFullYear(), now.getMonth(), 1).getTime(),
+      year: new Date(now.getFullYear(), 0, 1).getTime()
+    }[funnelRange];
+
+    leads.filter((lead: any) => funnelRange === 'all' || new Date(lead.createdAt).getTime() >= from).forEach((lead: any) => {
       const stage = lead.pipeline || lead.stage || 'NEW';
       const count = stageCounts.get(stage) || 0;
       stageCounts.set(stage, count + 1);
@@ -262,7 +279,7 @@ const Dashboard: React.FC = () => {
       stage: PIPELINE_LABELS_MAP[stage] || stage,
       count: stageCounts.get(stage) || 0
     }));
-  }, [leads]);
+  }, [leads, funnelRange]);
 
   // Source distribution from leads
   const sourceData = useMemo(() => {
@@ -270,7 +287,7 @@ const Dashboard: React.FC = () => {
     SOURCE_ORDER_IDS.forEach(source => sourceCounts.set(source, 0));
 
     leads.forEach((lead: any) => {
-      const source = lead.source || 'UNKNOWN';
+      const source = SOURCE_ORDER_IDS.includes(lead.source) ? lead.source : 'OTHER';
       const count = sourceCounts.get(source) || 0;
       sourceCounts.set(source, count + 1);
     });
@@ -284,10 +301,11 @@ const Dashboard: React.FC = () => {
   // Staff performance from employees and tasks
   const staffPerformance = useMemo(() => {
     return employees.slice(0, 5).map((emp: any) => {
-      const empTasks = tasks.filter((t: any) => t.assignedTo === (emp.id || emp._id));
+      const empTasks = tasks.filter((t: any) => t.assignedTo === (emp._id || emp.id));
       const completedCount = empTasks.filter((t: any) => t.status === 'COMPLETED').length;
       return {
         name: emp.name || 'Unknown',
+        role: (emp.role || '').replace(/_/g, ' '),
         calls: empTasks.length,
         potentials: completedCount
       };
@@ -298,9 +316,8 @@ const Dashboard: React.FC = () => {
   const countrySegmentation = useMemo(() => {
     const countryCounts = new Map<string, number>();
     leads.forEach((lead: any) => {
-      const country = lead.country || 'Unknown';
-      const count = countryCounts.get(country) || 0;
-      countryCounts.set(country, count + 1);
+      const countries = lead.interestedCountries?.length ? lead.interestedCountries : ['Unknown'];
+      countries.forEach((country: string) => countryCounts.set(country, (countryCounts.get(country) || 0) + 1));
     });
 
     return Array.from(countryCounts.entries())
@@ -308,15 +325,6 @@ const Dashboard: React.FC = () => {
       .sort((a, b) => b.leads - a.leads)
       .slice(0, 5);
   }, [leads]);
-
-  // Referral payouts (placeholder)
-  const referralPayouts = useMemo(() => {
-    return employees.slice(0, 3).map((emp: any) => ({
-      agent: emp.name || 'Unknown',
-      leads: Math.floor(Math.random() * 10) + 1,
-      pending: `$${Math.floor(Math.random() * 5000) + 1000}`
-    }));
-  }, [employees]);
 
   const sortedPipeline = pipelineData;
   const orderedSources = sourceData;
@@ -376,18 +384,14 @@ const Dashboard: React.FC = () => {
         <StatCard 
           title="Leads Today" 
           value={dashboardStats?.leadsToday || 0} 
-          trend="12" 
-          trendType="up" 
           icon={Users} 
-          subValue="Last lead: 4 mins ago" 
+          subValue={dashboardStats.lastLead} 
         />
         <StatCard 
           title="AI Bot Response" 
-          value={`${dashboardStats?.aiResponseRate || 0}%`} 
-          trend="5" 
-          trendType="up" 
+          value={aiResponseRate === null ? 'N/A' : `${aiResponseRate}%`} 
           icon={Zap} 
-          subValue="450 ms avg. response time" 
+          subValue={aiResponseRate === null ? 'No WhatsApp conversations yet' : 'Active WhatsApp conversations'} 
           color="amber" 
         />
         <StatCard 
@@ -400,10 +404,8 @@ const Dashboard: React.FC = () => {
         <StatCard 
           title="Conversion Rate" 
           value={`${dashboardStats?.conversionRate || 0}%`} 
-          trend="2.1" 
-          trendType="up" 
           icon={Award} 
-          subValue="+4% vs last month" 
+          subValue="Converted leads out of all leads" 
           color="emerald" 
         />
       </div>
@@ -413,10 +415,15 @@ const Dashboard: React.FC = () => {
         <div className="xl:col-span-2 bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
           <div className="flex justify-between items-center mb-8">
             <h3 className="text-lg font-bold text-slate-900">Acquisition Pipeline Funnel</h3>
-            <select className="bg-slate-50 border-none text-xs font-bold rounded-lg px-3 py-1.5 focus:ring-2 focus:ring-indigo-500">
-              <option>This Month</option>
-              <option>Last 7 Days</option>
-              <option>Year to Date</option>
+            <select
+              value={funnelRange}
+              onChange={(e) => setFunnelRange(e.target.value as typeof funnelRange)}
+              className="bg-slate-50 border-none text-xs font-bold rounded-lg px-3 py-1.5 focus:ring-2 focus:ring-indigo-500"
+            >
+              <option value="all">All Time</option>
+              <option value="month">This Month</option>
+              <option value="week">Last 7 Days</option>
+              <option value="year">Year to Date</option>
             </select>
           </div>
           <div className="h-[300px]">
@@ -456,8 +463,8 @@ const Dashboard: React.FC = () => {
                     data={orderedSources}
                     cx="50%"
                     cy="50%"
-                    innerRadius={70}
-                    outerRadius={100}
+                    innerRadius="62%"
+                    outerRadius="90%"
                     paddingAngle={8}
                     dataKey="value"
                   >
@@ -506,17 +513,17 @@ const Dashboard: React.FC = () => {
                     <div>
                       <div className="text-sm font-bold text-slate-900">{staff.name}</div>
                       <div className="text-[10px] text-slate-400 font-bold uppercase">
-                        {staff.name.includes('(Tele)') ? 'Telecaller' : 'Counselor'}
+                        {staff.role}
                       </div>
                     </div>
                   </div>
                   <div className="text-right">
                     <div className="text-sm font-black text-slate-900">{staff.calls}</div>
-                    <div className="text-[10px] text-slate-400 font-bold">ACTIONS</div>
+                    <div className="text-[10px] text-slate-400 font-bold">TASKS</div>
                   </div>
                   <div className="text-right">
-                    <div className="text-sm font-black text-emerald-600">+{staff.potentials}</div>
-                    <div className="text-[10px] text-slate-400 font-bold">POTENTIALS</div>
+                    <div className="text-sm font-black text-emerald-600">{staff.potentials}</div>
+                    <div className="text-[10px] text-slate-400 font-bold">DONE</div>
                   </div>
                 </div>
               ))
@@ -617,47 +624,31 @@ const Dashboard: React.FC = () => {
 
             <div className="space-y-5">
               <div>
-                <label className="text-xs font-bold text-slate-600 uppercase">Lead Name *</label>
-                <input 
-                  type="text"
-                  placeholder="Enter student/lead name"
-                  value={assignmentForm.leadName}
-                  onChange={(e) => setAssignmentForm({...assignmentForm, leadName: e.target.value})}
-                  className="w-full mt-2 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm font-semibold"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-bold text-slate-600 uppercase">Lead ID (Optional)</label>
-                <input 
-                  type="text"
-                  placeholder="Auto-filled or enter ID"
+                <label className="text-xs font-bold text-slate-600 uppercase">Lead *</label>
+                <select
                   value={assignmentForm.leadId}
-                  onChange={(e) => setAssignmentForm({...assignmentForm, leadId: e.target.value})}
+                  onChange={(e) => setAssignmentForm({...assignmentForm, leadId: e.target.value, leadName: leads.find((l: any) => l._id === e.target.value)?.name || ''})}
                   className="w-full mt-2 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm font-semibold"
-                />
+                >
+                  <option value="">Select lead</option>
+                  {leads.map((item: any) => (
+                    <option key={item._id} value={item._id}>{item.name}</option>
+                  ))}
+                </select>
               </div>
 
               <div>
                 <label className="text-xs font-bold text-slate-600 uppercase">Assign To *</label>
-                <input 
-                  type="text"
-                  placeholder="Team member name"
-                  value={assignmentForm.assignedToName}
-                  onChange={(e) => setAssignmentForm({...assignmentForm, assignedToName: e.target.value})}
-                  className="w-full mt-2 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm font-semibold"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-bold text-slate-600 uppercase">Assigned To ID (Optional)</label>
-                <input 
-                  type="text"
-                  placeholder="Team member ID"
+                <select
                   value={assignmentForm.assignedTo}
-                  onChange={(e) => setAssignmentForm({...assignmentForm, assignedTo: e.target.value})}
+                  onChange={(e) => setAssignmentForm({...assignmentForm, assignedTo: e.target.value, assignedToName: employees.find((u: any) => u._id === e.target.value)?.name || ''})}
                   className="w-full mt-2 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm font-semibold"
-                />
+                >
+                  <option value="">Select staff</option>
+                  {employees.map((item: any) => (
+                    <option key={item._id} value={item._id}>{item.name} ({item.role})</option>
+                  ))}
+                </select>
               </div>
 
               <div>

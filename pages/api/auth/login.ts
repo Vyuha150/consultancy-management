@@ -6,6 +6,8 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import bcrypt from 'bcryptjs';
 import { getDatabase } from '../../../lib/mongodb';
+import { isBlocked, startSession } from '../../../lib/auth';
+import { escapeRegex } from '../../../lib/validation';
 
 export default async function handler(
   req: NextApiRequest,
@@ -16,62 +18,29 @@ export default async function handler(
   }
 
   try {
-    const { email, password } = req.body;
+    const { email, password } = req.body || {};
 
-    console.log('🔐 Login attempt:', { email, passwordProvided: !!password });
-
-    if (!email || !password) {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
       return res.status(400).json({ error: 'Email and password are required' });
     }
 
     const db = await getDatabase();
-    const usersCollection = db.collection('users');
 
-    // Find user by email (case-insensitive search)
-    console.log('🔍 Searching for user:', email);
-    const user = await usersCollection.findOne({ 
-      email: { $regex: `^${email}$`, $options: 'i' } 
+    // Case-insensitive exact match
+    const user = await db.collection('users').findOne({
+      email: { $regex: `^${escapeRegex(email.trim())}$`, $options: 'i' }
     });
 
-    if (!user) {
-      console.log('❌ User not found');
+    const valid = !!user && typeof user.password === 'string' && await bcrypt.compare(password, user.password);
+    if (!user || !valid) {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 
-    console.log('✓ User found:', { name: user.name, email: user.email, role: user.role });
-
-    // Debug password field
-    console.log('📝 Raw password from DB:', {
-      exists: user.password !== undefined && user.password !== null,
-      type: typeof user.password,
-      length: user.password?.length,
-      value: user.password
-    });
-
-    // Ensure password is a string
-    const storedPassword = typeof user.password === 'string' ? user.password : String(user.password);
-    console.log('🔑 After string conversion:', {
-      type: typeof storedPassword,
-      length: storedPassword.length,
-      first20: storedPassword.substring(0, 20)
-    });
-
-    // Compare password with bcrypt (using sync version)
-    let isPasswordValid = false;
-    try {
-      isPasswordValid = bcrypt.compareSync(password, storedPassword);
-    } catch (compareError) {
-      console.error('⚠️  Compare error:', compareError);
-      isPasswordValid = false;
-    }
-    console.log('🔐 Password validation:', isPasswordValid);
-    
-    if (!isPasswordValid) {
-      console.log('❌ Password mismatch');
-      return res.status(401).json({ error: 'Invalid email or password' });
+    if (isBlocked(user)) {
+      return res.status(403).json({ error: 'This account is locked. Please contact your administrator.' });
     }
 
-    console.log('✓ Login successful');
+    startSession(res, user._id.toString());
 
     // Return user data (without password)
     res.status(200).json({
@@ -85,7 +54,7 @@ export default async function handler(
       team: user.team
     });
   } catch (error) {
-    console.error('❌ Login error:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    console.error('Login error:', error);
+    res.status(500).json({ error: 'Could not reach the database. Please try again later.' });
   }
 }

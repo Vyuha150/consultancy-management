@@ -4,23 +4,23 @@
  * POST /api/call-sheets - Create new call sheet from uploaded file
  */
 
-import type { NextApiRequest, NextApiResponse } from 'next';
+import { ADMINS, isAdmin, withAuth } from '../../../lib/auth';
 import { getDatabase, serializeDoc } from '../../../lib/mongodb';
 import { ObjectId } from 'mongodb';
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
+export default withAuth(async (req, res, user) => {
   try {
     const db = await getDatabase();
 
     if (req.method === 'GET') {
-      const { assignedTo, status } = req.query;
+      const { id, assignedTo, status } = req.query;
 
       const query: Record<string, any> = {};
-      if (assignedTo) query.assignedTo = assignedTo;
-      if (status) query.status = status;
+      if (id) query._id = new ObjectId(id as string);
+      if (assignedTo) query.assignedTo = String(assignedTo);
+      if (status) query.status = String(status);
+      // Telecallers only ever see their own sheets
+      if (!isAdmin(user)) query.assignedTo = user.id;
 
       const sheets = await db
         .collection('callSheets')
@@ -89,4 +89,4 @@ export default async function handler(
     console.error('Call sheets API error:', error);
     return res.status(500).json({ error: 'Internal server error' });
   }
-}
+}, { GET: [...ADMINS, 'TELECALLER'], '*': ADMINS });

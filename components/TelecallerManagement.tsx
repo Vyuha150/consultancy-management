@@ -111,7 +111,7 @@ const TelecallerManagement: React.FC<TelecallerManagementProps> = ({ currentUser
       if (response.ok) {
         await fetchSheets();
         // Update selected sheet with new data
-        const updatedSheets = await fetch(`/api/call-sheets?id=${selectedSheet.id || selectedSheet._id}`);
+        const updatedSheets = await fetch(`/api/call-sheets?id=${selectedSheet._id || selectedSheet.id}`);
         if (updatedSheets.ok) {
           const data = await updatedSheets.json();
           if (data.length > 0) setSelectedSheet(data[0]);
@@ -142,17 +142,28 @@ const TelecallerManagement: React.FC<TelecallerManagementProps> = ({ currentUser
           phone: editingRow.phone,
           source: 'TELECALLER_SHEET',
           pipeline: editingRow.interestLevel === 'HOT' ? 'QUALIFIED' : 'CONTACTED',
-          interestedCountries: editingRow.location ? [editingRow.location] : [],
+          location: editingRow.location || '',
+          interestLevel: editingRow.interestLevel,
           interestedPrograms: [],
           notes: editingRow.remarks || ''
         })
       });
 
       if (response.ok) {
+        await fetch('/api/call-sheets/update-row', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sheetId: selectedSheet?._id || selectedSheet?.id,
+            rowId: editingRow.id,
+            updates: { isConverted: true }
+          })
+        });
         alert('Successfully converted to lead!');
         setEditingRow(null);
       } else {
-        alert('Failed to convert to lead');
+        const data = await response.json().catch(() => null);
+        alert(data?.error || 'Failed to convert to lead');
       }
     } catch (error) {
       console.error('Failed to convert to lead:', error);
@@ -178,7 +189,8 @@ const TelecallerManagement: React.FC<TelecallerManagementProps> = ({ currentUser
           phone: newLeadData.phone,
           source: 'TELECALLER_SHEET',
           pipeline: newLeadData.interestLevel === InterestLevel.HOT ? 'QUALIFIED' : newLeadData.interestLevel === InterestLevel.WARM ? 'CONTACTED' : 'NEW',
-          interestedCountries: newLeadData.location ? [newLeadData.location] : [],
+          location: newLeadData.location || '',
+          interestLevel: newLeadData.interestLevel,
           interestedPrograms: [],
           notes: newLeadData.remarks || ''
         })
@@ -197,7 +209,8 @@ const TelecallerManagement: React.FC<TelecallerManagementProps> = ({ currentUser
           isPotential: true
         });
       } else {
-        alert('Failed to create lead');
+        const data = await response.json().catch(() => null);
+        alert(data?.error || 'Failed to create lead');
       }
     } catch (error) {
       console.error('Failed to create lead:', error);
@@ -367,7 +380,7 @@ const TelecallerManagement: React.FC<TelecallerManagementProps> = ({ currentUser
                   </td>
                   <td className="px-6 py-4 text-right">
                     <button 
-                      onClick={() => setEditingRow(row)}
+                      onClick={() => { setEditFormData({}); setEditingRow(row); }}
                       className="p-2 text-slate-300 hover:text-indigo-600 transition-colors"
                     >
                       <Edit2 size={16} />
@@ -516,7 +529,7 @@ const TelecallerManagement: React.FC<TelecallerManagementProps> = ({ currentUser
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {accessibleSheets.map(sheet => {
-            const sheetId = sheet.id || sheet._id;
+            const sheetId = sheet._id || sheet.id;
             return (
               <div 
                 key={sheetId}
@@ -593,7 +606,7 @@ const TelecallerManagement: React.FC<TelecallerManagementProps> = ({ currentUser
                   >
                     <option value="">Unassigned</option>
                     {users.map((u) => (
-                      <option key={u.id || u._id} value={u.id || u._id}>
+                      <option key={u._id || u.id} value={u._id || u.id}>
                         {u.name} ({u.role})
                       </option>
                     ))}

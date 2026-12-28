@@ -2,94 +2,58 @@
  * Leads API
  * GET /api/leads - Get all leads with filters
  * POST /api/leads - Create a new lead
+ * PATCH /api/leads - Assign one or more leads
  */
 
-import type { NextApiRequest, NextApiResponse } from 'next';
 import { ObjectId } from 'mongodb';
 import { getDatabase, serializeDoc } from '../../../lib/mongodb';
+import { ADMINS, isAdmin, withAuth } from '../../../lib/auth';
+import { createLead } from '../../../lib/leads';
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
+export default withAuth(async (req, res, user) => {
   try {
     const db = await getDatabase();
 
     if (req.method === 'GET') {
-      const { limit, pipeline, source, status, assignedTo } = req.query;
-      
+      const { limit, pipeline, stage, source, status, assignedTo } = req.query;
+
       const query: any = {};
-      
-      if (pipeline) query.pipeline = pipeline;
-      if (source) query.source = source;
-      if (status) query.status = status;
-      if (assignedTo) query.assignedTo = assignedTo;
-      
-      const limitNum = limit ? parseInt(limit as string) : 100;
-      
-      const leads = await db.collection('leads')
-        .find(query)
-        .sort({ createdAt: -1 })
-        .limit(limitNum)
-        .toArray();
-      
-      return res.status(200).json(serializeDoc(leads));
+      if (pipeline || stage) query.pipeline = String(pipeline || stage);
+      if (source) query.source = String(source);
+      if (status) query.status = String(status);
+      if (assignedTo) query.assignedTo = String(assignedTo);
+
+      const cursor = db.collection('leads').find(query).sort({ createdAt: -1 });
+      const limitNum = parseInt(limit as string, 10);
+      if (limitNum > 0) cursor.limit(limitNum);
+
+      return res.status(200).json(serializeDoc(await cursor.toArray()));
     }
 
     if (req.method === 'POST') {
-      const { name, email, phone, source, pipeline, interestedCountries, interestedPrograms, notes } = req.body;
-
-      if (!name || !email || !phone) {
-        return res.status(400).json({ error: 'Name, email, and phone are required' });
-      }
-
-      const newLead = {
-        name,
-        email,
-        phone,
-        source: source || 'MANUAL_ENTRY',
-        pipeline: pipeline || 'NEW',
-        qualificationScore: 50,
-        interestedCountries: interestedCountries || [],
-        interestedPrograms: interestedPrograms || [],
-        status: 'ACTIVE',
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        notes: notes || '',
-        followUpDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-        assignedTo: null
-      };
-
-      const result = await db.collection('leads').insertOne(newLead);
-
-      return res.status(201).json({
-        id: result.insertedId.toString(),
-        ...newLead
-      });
+      const result = await createLead(db, req.body);
+      if ('error' in result) return res.status(result.status).json({ error: result.error });
+      return res.status(201).json(serializeDoc({ id: result.lead._id, ...result.lead }));
     }
 
     if (req.method === 'PATCH') {
+      if (!isAdmin(user)) {
+        return res.status(403).json({ error: 'Only an admin can assign leads' });
+      }
       const { id, ids, assignedTo } = req.body;
+      const leadIds = (Array.isArray(ids) ? ids : [id]).filter(Boolean);
 
-      if (!assignedTo || (!id && !ids)) {
+      if (!assignedTo || leadIds.length === 0) {
         return res.status(400).json({ error: 'assignedTo and id(s) are required' });
       }
-
-      const leadIds = Array.isArray(ids) ? ids : (id ? [id] : []);
-
-      const objectIds = leadIds
-        .filter(Boolean)
-        .map((leadId: string) => new ObjectId(leadId));
-
-      if (objectIds.length === 0) {
+      if (!leadIds.every(leadId => typeof leadId === 'string' && ObjectId.isValid(leadId))) {
         return res.status(400).json({ error: 'Valid lead id(s) required' });
       }
 
       await db.collection('leads').updateMany(
-        { _id: { $in: objectIds } },
+        { _id: { $in: leadIds.map(leadId => new ObjectId(leadId)) } },
         { $set: { assignedTo, updatedAt: new Date() } }
       );
-
       return res.status(200).json({ success: true });
     }
 
@@ -98,4 +62,7 @@ export default async function handler(
     console.error('Leads API error:', error);
     res.status(500).json({ error: 'Failed to process request' });
   }
-}
+}, {
+  GET: [...ADMINS, 'COUNSELOR', 'SOCIAL_MEDIA', 'AI_OPERATOR'],
+  '*': [...ADMINS, 'COUNSELOR', 'SOCIAL_MEDIA', 'AI_OPERATOR', 'TELECALLER', 'FIELD_MARKETING']
+});

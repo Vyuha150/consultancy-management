@@ -48,6 +48,14 @@ export function serializeDoc(doc: any): any {
     return doc.map(serializeDoc);
   }
   
+  if (doc instanceof Date) {
+    return doc.toISOString();
+  }
+
+  if (typeof doc === 'object' && '_bsontype' in doc) {
+    return doc.toString();
+  }
+
   if (typeof doc === 'object') {
     const serialized: any = {};
     for (const [key, value] of Object.entries(doc)) {

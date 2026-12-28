@@ -28,7 +28,8 @@ import {
   Settings
 } from 'lucide-react';
 
-const API_BASE_URL = 'http://62.72.13.40:3000';
+// Same-origin proxy to the bot server (see pages/api/ai-agent)
+const API_BASE_URL = '/api/ai-agent';
 
 interface Lead {
   _id?: string;

@@ -36,8 +36,12 @@ interface CampaignData {
   roi?: number;
 }
 
+const emptyEntry = { name: '', phone: '', origin: 'Instagram DM', interest: 'WARM', notes: '' };
+
 const SocialMediaManagement: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'campaigns' | 'manual' | 'form-builder'>('campaigns');
+  const [entry, setEntry] = useState(emptyEntry);
+  const [savingEntry, setSavingEntry] = useState(false);
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
   const [campaigns, setCampaigns] = useState<CampaignData[]>([]);
   const [loading, setLoading] = useState(false);
@@ -66,6 +70,39 @@ const SocialMediaManagement: React.FC = () => {
       console.error('Error:', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleQuickEntry = async () => {
+    if (!entry.name.trim() || !entry.phone.trim()) {
+      alert('Student name and phone number are required');
+      return;
+    }
+    setSavingEntry(true);
+    try {
+      const response = await fetch('/api/leads', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: entry.name,
+          phone: entry.phone,
+          email: `${entry.phone.replace(/\D/g, '')}@noemail.local`,
+          source: 'SOCIAL_MEDIA',
+          interestLevel: entry.interest,
+          notes: [`Came from: ${entry.origin}`, entry.notes].filter(Boolean).join('\n')
+        })
+      });
+      if (response.ok) {
+        alert('Lead created successfully!');
+        setEntry(emptyEntry);
+      } else {
+        const data = await response.json().catch(() => null);
+        alert(data?.error || 'Failed to create lead');
+      }
+    } catch (err) {
+      alert('Failed to create lead');
+    } finally {
+      setSavingEntry(false);
     }
   };
 
@@ -113,16 +150,14 @@ const SocialMediaManagement: React.FC = () => {
             <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm">
                <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Total Social Leads</div>
                <div className="text-3xl font-black text-slate-900">
-                 {loading ? '...' : campaigns.reduce((sum, c) => sum + c.leads, 0)}
+                 {loading ? '...' : campaigns.reduce((sum, c) => sum + (Number(c.leads) || 0), 0)}
                </div>
-               <div className="mt-2 flex items-center gap-1 text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full w-fit">
-                 <ArrowUpRight size={10} /> +12% this month
-               </div>
+               <div className="mt-2 text-[10px] font-medium text-slate-400 italic">From all campaigns</div>
             </div>
             <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm">
                <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Total Conversions</div>
                <div className="text-3xl font-black text-slate-900">
-                 {loading ? '...' : campaigns.reduce((sum, c) => sum + c.conversions, 0)}
+                 {loading ? '...' : campaigns.reduce((sum, c) => sum + (Number(c.conversions) || 0), 0)}
                </div>
                <div className="mt-2 text-[10px] font-medium text-slate-400 italic">From active campaigns</div>
             </div>
@@ -169,7 +204,7 @@ const SocialMediaManagement: React.FC = () => {
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {campaigns.map(campaign => (
-                      <tr key={campaign.id} className="hover:bg-slate-50/50 transition-colors group">
+                      <tr key={(campaign as any)._id || campaign.id} className="hover:bg-slate-50/50 transition-colors group">
                         <td className="px-8 py-6">
                           <div className="flex items-center gap-4">
                             <div className="p-3 bg-slate-50 rounded-2xl group-hover:bg-white transition-colors">
@@ -181,8 +216,8 @@ const SocialMediaManagement: React.FC = () => {
                             </div>
                           </div>
                         </td>
-                        <td className="px-8 py-6 text-center text-sm font-black text-slate-900">{campaign.leads}</td>
-                        <td className="px-8 py-6 text-center text-sm font-black text-emerald-600">{campaign.conversions}</td>
+                        <td className="px-8 py-6 text-center text-sm font-black text-slate-900">{campaign.leads ?? 0}</td>
+                        <td className="px-8 py-6 text-center text-sm font-black text-emerald-600">{campaign.conversions ?? 0}</td>
                         <td className="px-8 py-6 text-center text-sm font-black text-slate-900">${campaign.budget || 0}</td>
                         <td className="px-8 py-6 text-center text-sm font-black text-indigo-600">{campaign.roi || 0}%</td>
                         <td className="px-8 py-6">
@@ -219,18 +254,18 @@ const SocialMediaManagement: React.FC = () => {
             <div className="grid grid-cols-2 gap-4">
                <div className="space-y-2">
                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Student Name</label>
-                 <input type="text" placeholder="e.g. Rahul Verma" className="w-full px-5 py-4 bg-slate-50 border border-slate-100 rounded-2xl text-sm focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all" />
+                 <input type="text" value={entry.name} onChange={e => setEntry({ ...entry, name: e.target.value })} placeholder="e.g. Rahul Verma" className="w-full px-5 py-4 bg-slate-50 border border-slate-100 rounded-2xl text-sm focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all" />
                </div>
                <div className="space-y-2">
                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Phone Number</label>
-                 <input type="tel" placeholder="+91 98XXX XXX00" className="w-full px-5 py-4 bg-slate-50 border border-slate-100 rounded-2xl text-sm focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all" />
+                 <input type="tel" value={entry.phone} onChange={e => setEntry({ ...entry, phone: e.target.value })} placeholder="+91 98XXX XXX00" className="w-full px-5 py-4 bg-slate-50 border border-slate-100 rounded-2xl text-sm focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all" />
                </div>
             </div>
 
             <div className="grid grid-cols-2 gap-4">
                <div className="space-y-2">
                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Platform Origin</label>
-                 <select className="w-full px-5 py-4 bg-slate-50 border border-slate-100 rounded-2xl text-sm font-bold focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all">
+                 <select value={entry.origin} onChange={e => setEntry({ ...entry, origin: e.target.value })} className="w-full px-5 py-4 bg-slate-50 border border-slate-100 rounded-2xl text-sm font-bold focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all">
                     <option>Instagram DM</option>
                     <option>Facebook Message</option>
                     <option>LinkedIn InMail</option>
@@ -239,21 +274,21 @@ const SocialMediaManagement: React.FC = () => {
                </div>
                <div className="space-y-2">
                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Interest Level</label>
-                 <select className="w-full px-5 py-4 bg-slate-50 border border-slate-100 rounded-2xl text-sm font-bold focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all">
-                    <option>Warm (Neutral)</option>
-                    <option>Hot (Highly Interested)</option>
-                    <option>Cold (Just Querying)</option>
+                 <select value={entry.interest} onChange={e => setEntry({ ...entry, interest: e.target.value })} className="w-full px-5 py-4 bg-slate-50 border border-slate-100 rounded-2xl text-sm font-bold focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all">
+                    <option value="WARM">Warm (Neutral)</option>
+                    <option value="HOT">Hot (Highly Interested)</option>
+                    <option value="COLD">Cold (Just Querying)</option>
                  </select>
                </div>
             </div>
 
             <div className="space-y-2">
                <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Conversation Context (Notes)</label>
-               <textarea placeholder="Paste relevant chat parts or student queries here..." className="w-full h-32 px-5 py-4 bg-slate-50 border border-slate-100 rounded-2xl text-sm focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all resize-none"></textarea>
+               <textarea value={entry.notes} onChange={e => setEntry({ ...entry, notes: e.target.value })} placeholder="Paste relevant chat parts or student queries here..." className="w-full h-32 px-5 py-4 bg-slate-50 border border-slate-100 rounded-2xl text-sm focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all resize-none"></textarea>
             </div>
 
-            <button className="w-full py-5 bg-indigo-600 text-white rounded-3xl text-sm font-black uppercase tracking-widest hover:bg-indigo-700 shadow-2xl shadow-indigo-100 transition-all flex items-center justify-center gap-2 active:scale-95">
-              <UserPlus size={20} /> Create Lead Profile
+            <button onClick={handleQuickEntry} disabled={savingEntry} className="w-full py-5 bg-indigo-600 text-white rounded-3xl text-sm font-black uppercase tracking-widest hover:bg-indigo-700 shadow-2xl shadow-indigo-100 transition-all flex items-center justify-center gap-2 active:scale-95">
+              <UserPlus size={20} /> {savingEntry ? 'Saving...' : 'Create Lead Profile'}
             </button>
           </div>
         </div>

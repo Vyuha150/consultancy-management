@@ -3,13 +3,11 @@
  * GET /api/dashboard/stats
  */
 
-import type { NextApiRequest, NextApiResponse } from 'next';
+import { DASHBOARD_ROLES, withAuth } from '../../../lib/auth';
+import { effectiveTaskStatus } from '../../../lib/validation';
 import { getDatabase, serializeDoc } from '../../../lib/mongodb';
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
+export default withAuth(async (req, res) => {
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
@@ -28,18 +26,14 @@ export default async function handler(
     const leadsTotal = await db.collection('leads').countDocuments({});
     
     // Get active tasks
-    const activeTasks = await db.collection('tasks').countDocuments({
-      status: { $in: ['ASSIGNED', 'IN_PROGRESS'] }
-    });
-    
-    // Get overdue tasks
-    const overdueTasks = await db.collection('tasks').countDocuments({
-      status: 'OVERDUE'
-    });
+    const statuses = (await db.collection('tasks').find({}).project({ status: 1, dueDate: 1 }).toArray())
+      .map(effectiveTaskStatus);
+    const activeTasks = statuses.filter(s => s === 'ASSIGNED' || s === 'IN_PROGRESS').length;
+    const overdueTasks = statuses.filter(s => s === 'OVERDUE').length;
     
     // Get conversion rate
     const convertedLeads = await db.collection('leads').countDocuments({
-      stage: 'CONVERTED'
+      pipeline: 'CONVERTED'
     });
     const conversionRate = leadsTotal > 0 ? (convertedLeads / leadsTotal * 100) : 0;
     
@@ -48,7 +42,7 @@ export default async function handler(
       status: 'ACTIVE'
     });
     const totalWhatsapp = await db.collection('whatsapp_conversations').countDocuments({});
-    const aiResponseRate = totalWhatsapp > 0 ? (activeWhatsapp / totalWhatsapp * 100) : 92;
+    const aiResponseRate = totalWhatsapp > 0 ? (activeWhatsapp / totalWhatsapp * 100) : null;
     
     const stats = {
       leadsToday,
@@ -56,7 +50,7 @@ export default async function handler(
       activeTasks,
       overdueTasks,
       conversionRate: Math.round(conversionRate * 10) / 10,
-      aiResponseRate: Math.round(aiResponseRate * 10) / 10
+      aiResponseRate: aiResponseRate === null ? null : Math.round(aiResponseRate * 10) / 10
     };
     
     res.status(200).json(stats);
@@ -64,4 +58,4 @@ export default async function handler(
     console.error('Dashboard stats error:', error);
     res.status(500).json({ error: 'Failed to fetch dashboard stats' });
   }
-}
+}, DASHBOARD_ROLES);

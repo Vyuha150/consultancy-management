@@ -334,7 +334,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({ currentUserRole, currentUserI
                   {groupedEmployees[UserRole.TELECALLER].length > 0 && (
                     <optgroup label="📞 Telecallers">
                       {groupedEmployees[UserRole.TELECALLER].map(user => (
-                        <option key={user.id || user._id} value={user.id || user._id}>
+                        <option key={user._id || user.id} value={user._id || user.id}>
                           {user.name} - {user.email}
                         </option>
                       ))}
@@ -344,7 +344,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({ currentUserRole, currentUserI
                   {groupedEmployees[UserRole.COUNSELOR].length > 0 && (
                     <optgroup label="🎓 Counselors">
                       {groupedEmployees[UserRole.COUNSELOR].map(user => (
-                        <option key={user.id || user._id} value={user.id || user._id}>
+                        <option key={user._id || user.id} value={user._id || user.id}>
                           {user.name} - {user.email}
                         </option>
                       ))}
@@ -354,7 +354,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({ currentUserRole, currentUserI
                   {groupedEmployees[UserRole.FIELD_MARKETING].length > 0 && (
                     <optgroup label="👥 Field Marketing">
                       {groupedEmployees[UserRole.FIELD_MARKETING].map(user => (
-                        <option key={user.id || user._id} value={user.id || user._id}>
+                        <option key={user._id || user.id} value={user._id || user.id}>
                           {user.name} - {user.email}
                         </option>
                       ))}
@@ -364,7 +364,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({ currentUserRole, currentUserI
                   {groupedEmployees[UserRole.SOCIAL_MEDIA].length > 0 && (
                     <optgroup label="📱 Social Media">
                       {groupedEmployees[UserRole.SOCIAL_MEDIA].map(user => (
-                        <option key={user.id || user._id} value={user.id || user._id}>
+                        <option key={user._id || user.id} value={user._id || user.id}>
                           {user.name} - {user.email}
                         </option>
                       ))}
@@ -374,7 +374,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({ currentUserRole, currentUserI
                   {groupedEmployees[UserRole.AI_OPERATOR].length > 0 && (
                     <optgroup label="🔧 AI Operators">
                       {groupedEmployees[UserRole.AI_OPERATOR].map(user => (
-                        <option key={user.id || user._id} value={user.id || user._id}>
+                        <option key={user._id || user.id} value={user._id || user.id}>
                           {user.name} - {user.email}
                         </option>
                       ))}
@@ -384,7 +384,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({ currentUserRole, currentUserI
                   {groupedEmployees[UserRole.AGENT_MANAGER].length > 0 && (
                     <optgroup label="🤖 AI Managers">
                       {groupedEmployees[UserRole.AGENT_MANAGER].map(user => (
-                        <option key={user.id || user._id} value={user.id || user._id}>
+                        <option key={user._id || user.id} value={user._id || user.id}>
                           {user.name} - {user.email}
                         </option>
                       ))}
@@ -394,7 +394,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({ currentUserRole, currentUserI
                   {groupedEmployees['OTHER'].length > 0 && (
                     <optgroup label="👤 Other Staff">
                       {groupedEmployees['OTHER'].map(user => (
-                        <option key={user.id || user._id} value={user.id || user._id}>
+                        <option key={user._id || user.id} value={user._id || user.id}>
                           {user.name} - {user.email}
                         </option>
                       ))}

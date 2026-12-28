@@ -20,7 +20,7 @@ async function seedDatabase() {
     console.log(`Found ${users.length} users`);
 
     // Clear existing collections (optional)
-    const collectionsToCreate = ['leads', 'tasks', 'projects', 'campaigns', 'assignments', 'field_marketing_leads', 'callSheets'];
+    const collectionsToCreate = ['leads', 'tasks', 'projects', 'campaigns', 'assignments', 'fieldMarketingLeads', 'callSheets'];
     
     for (const collection of collectionsToCreate) {
       try {
@@ -1076,7 +1076,7 @@ async function seedDatabase() {
         updatedAt: new Date()
       }
     ];
-    await db.collection('field_marketing_leads').insertMany(fieldLeads);
+    await db.collection('fieldMarketingLeads').insertMany(fieldLeads);
     console.log(`✓ Created ${fieldLeads.length} field marketing leads`);
 
     // Create Assignments

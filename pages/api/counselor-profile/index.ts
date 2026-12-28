@@ -8,7 +8,9 @@ import { IncomingForm, File as FormidableFile } from 'formidable';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { ObjectId } from 'mongodb';
 import { getDatabase } from '../../../lib/mongodb';
+import { withAuth } from '../../../lib/auth';
 
 export const config = {
   api: {
@@ -43,110 +45,59 @@ const getPreferredCollection = async (db: any, names: string[]) => {
   return names[0];
 };
 
-export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+const readJson = async (req: NextApiRequest) => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+};
+
+const isId = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{24}$/i.test(value);
+
+/**
+ * Documents belonging to a profile. Uploads made before profile ids were saved only
+ * carry the counselor's id; those belong to that counselor's profile when they have just one.
+ */
+const docsFilter = async (db: any, profileCollection: string, profile: any) => {
+  const own = [{ profileId: profile._id }, { profileId: String(profile._id) }];
+  const siblings = await db.collection(profileCollection).countDocuments({ counselorId: profile.counselorId });
+  return siblings > 1
+    ? { $or: own }
+    : { $or: [...own, { profileId: null, counselorId: profile.counselorId }] };
+};
+
+export default withAuth(async (req, res, user) => {
+  // Counselors work only on the student profiles they created
+  const ownOnly = user.role === 'SUPER_ADMIN' ? {} : { counselorId: user.id };
+
   try {
     if (req.method === 'GET') {
       const db = await getDatabase();
       const profileCollection = await getPreferredCollection(db, PROFILE_COLLECTIONS);
       const docCollection = await getPreferredCollection(db, DOC_COLLECTIONS);
 
-      console.log('[COUNSELOR-API] Using collections:', { profileCollection, docCollection });
+      const profiles = await db.collection(profileCollection).find(ownOnly).sort({ updatedAt: -1 }).toArray();
 
-      const profiles = await db
-        .collection(profileCollection)
-        .find({})
-        .sort({ updatedAt: -1 })
-        .toArray();
-
-      console.log('[COUNSELOR-API] Found profiles:', profiles.length);
-
-      const profileIds = profiles.map((profile) => profile._id);
-      const profileIdStrings = profiles.map((profile) => String(profile._id));
-      
-      console.log('[COUNSELOR-API] Searching for docs with profileIds:', profileIdStrings.slice(0, 2));
-
-      const docs = await db
-        .collection(docCollection)
-        .find({ profileId: { $in: [...profileIds, ...profileIdStrings] } })
-        .project({ data: 0 })
-        .toArray();
-
-      console.log('[COUNSELOR-API] Found documents:', docs.length, 'by profileId');
-
-      // If no docs found by profileId, try alternative: fetch all docs and match manually
-      let allDocs = docs;
-      if (docs.length === 0) {
-        console.log('[COUNSELOR-API] No docs found by profileId field, fetching all docs...');
-        allDocs = await db
-          .collection(docCollection)
-          .find({})
+      const payload = await Promise.all(profiles.map(async (profile) => {
+        const docs = await db.collection(docCollection)
+          .find(await docsFilter(db, profileCollection, profile))
           .project({ data: 0 })
-          .limit(1)
           .toArray();
-        console.log('[COUNSELOR-API] Total docs in collection:', allDocs.length);
-        if (allDocs.length > 0) {
-          console.log('[COUNSELOR-API] Sample doc structure:', JSON.stringify(allDocs[0], null, 2));
-        }
-      }
-
-      const docsByProfile = allDocs.reduce<Record<string, any[]>>((acc, doc) => {
-        // Try multiple ways to get the profile ID
-        const profileId = doc.profileId || doc.parentId || doc.counselorProfileId;
-        const key = String(profileId);
-        if (!acc[key]) acc[key] = [];
-        acc[key].push(doc);
-        return acc;
-      }, {});
-
-      const finalDocs = await db
-        .collection(docCollection)
-        .find({})
-        .project({ data: 0 })
-        .toArray();
-
-      console.log('[COUNSELOR-API] All docs in collection:', finalDocs.length);
-      console.log('[COUNSELOR-API] Mapping by counselorId instead...');
-      
-      const docsByCounselorId = finalDocs.reduce<Record<string, any[]>>((acc, doc) => {
-        const key = String(doc.counselorId);
-        if (!acc[key]) acc[key] = [];
-        acc[key].push(doc);
-        return acc;
-      }, {});
-
-      console.log('[COUNSELOR-API] Docs by counselorId count:', Object.keys(docsByCounselorId).length);
-
-      const payload = profiles.map((profile) => {
-        const profileId = String(profile._id);
-        const counselorId = profile.counselorId;
-        // Try to match by profileId first, then by counselorId
-        let profileDocs = docsByProfile[profileId] || [];
-        if (profileDocs.length === 0) {
-          console.log('[COUNSELOR-API] No profileId match for', profileId, ', trying counselorId:', counselorId);
-          profileDocs = docsByCounselorId[counselorId] || [];
-        }
-        console.log('[COUNSELOR-API] Profile', profileId, 'has', profileDocs.length, 'documents');
-        
-        const lastUpload = profileDocs.reduce<Date | null>((latest, doc) => {
-          const uploadedAt = doc.uploadedAt ? new Date(doc.uploadedAt) : null;
-          if (!uploadedAt) return latest;
-          if (!latest || uploadedAt > latest) return uploadedAt;
-          return latest;
-        }, null);
+        const uploads = docs.filter(doc => doc.uploadedAt).map(doc => new Date(doc.uploadedAt).getTime());
 
         return {
-          id: profileId,
+          id: String(profile._id),
           counselorId: profile.counselorId,
           fullName: profile.fullName,
           mobile: profile.mobile,
           email: profile.email,
           aadhar: profile.aadhar,
+          status: profile.status || 'Pending',
           createdAt: profile.createdAt,
           updatedAt: profile.updatedAt,
-          totalDocs: profileDocs.length,
-          lorCount: profileDocs.filter((doc) => doc.docType === 'LOR').length,
-          lastUpload,
-          docs: profileDocs.map((doc) => ({
+          totalDocs: docs.length,
+          lorCount: docs.filter(doc => doc.docType === 'LOR').length,
+          lastUpload: uploads.length ? new Date(Math.max(...uploads)) : null,
+          docs: docs.map(doc => ({
             id: String(doc._id),
             docType: doc.docType,
             fileName: doc.fileName,
@@ -155,36 +106,46 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             uploadedAt: doc.uploadedAt,
           }))
         };
-      });
+      }));
 
       return res.status(200).json({ profiles: payload });
     }
 
     if (req.method === 'PATCH') {
       try {
-        const { profileId, status, action, docId } = req.body;
-        
-        if (!profileId) {
-          return res.status(400).json({ error: 'Missing profileId' });
+        // Body parsing is off for this route because of the file uploads
+        const { profileId, status, action, docId } = await readJson(req).catch(() => ({} as any));
+
+        if (!isId(profileId)) {
+          return res.status(400).json({ error: 'Missing or invalid profileId' });
         }
 
         const db = await getDatabase();
         const profileCollection = await getPreferredCollection(db, PROFILE_COLLECTIONS);
         const docCollection = await getPreferredCollection(db, DOC_COLLECTIONS);
-        const { ObjectId } = await import('mongodb');
+
+        const profile = await db.collection(profileCollection).findOne({ _id: new ObjectId(profileId), ...ownOnly });
+        if (!profile) {
+          return res.status(404).json({ error: 'Profile not found' });
+        }
 
         if (action === 'updateStatus' && status) {
-          // Update profile status
+          if (user.role !== 'SUPER_ADMIN') {
+            return res.status(403).json({ error: 'Only a Super Admin can verify profiles' });
+          }
           await db.collection(profileCollection).updateOne(
-            { _id: new ObjectId(profileId) },
+            { _id: profile._id },
             { $set: { status, updatedAt: new Date() } }
           );
           return res.status(200).json({ success: true, message: 'Status updated' });
         }
 
-        if (action === 'deleteDoc' && docId) {
-          // Delete a specific document
-          await db.collection(docCollection).deleteOne({ _id: new ObjectId(docId) });
+        if (action === 'deleteDoc' && isId(docId)) {
+          const filter = await docsFilter(db, profileCollection, profile);
+          const result = await db.collection(docCollection).deleteOne({ _id: new ObjectId(docId), ...filter });
+          if (result.deletedCount === 0) {
+            return res.status(404).json({ error: 'Document not found' });
+          }
           return res.status(200).json({ success: true, message: 'Document deleted' });
         }
 
@@ -209,17 +170,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         const db = await getDatabase();
         const profileCollection = await getPreferredCollection(db, PROFILE_COLLECTIONS);
         const docCollection = await getPreferredCollection(db, DOC_COLLECTIONS);
-        const { ObjectId } = await import('mongodb');
 
-        // Delete all documents for this profile
-        await db.collection(docCollection).deleteMany({ 
-          profileId: new ObjectId(profileId as string) 
-        });
+        const profile = await db.collection(profileCollection).findOne({ _id: new ObjectId(profileId), ...ownOnly });
+        if (!profile) {
+          return res.status(404).json({ error: 'Profile not found' });
+        }
 
-        // Delete the profile
-        await db.collection(profileCollection).deleteOne({ 
-          _id: new ObjectId(profileId as string) 
-        });
+        await db.collection(docCollection).deleteMany(await docsFilter(db, profileCollection, profile));
+        await db.collection(profileCollection).deleteOne({ _id: profile._id });
 
         return res.status(200).json({ success: true, message: 'Profile and all documents deleted' });
       } catch (error) {
@@ -251,9 +209,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         const mobile = String(fields.mobile || '').trim();
         const email = String(fields.email || '').trim();
         const aadhar = String(fields.aadhar || '').trim();
-        const counselorId = String(fields.counselorId || '').trim();
+        const counselorId = user.id;
+        const editingId = String(fields.profileId || '').trim();
 
-        if (!fullName || !mobile || !email || !aadhar || !counselorId) {
+        if (!fullName || !mobile || !email || !aadhar) {
           return resolve(res.status(400).json({ error: 'Missing required personal details' }));
         }
 
@@ -270,7 +229,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         const missing = requiredFiles.filter((file) => !toSingleFile(files[file.key] as any));
         const lorFiles = toFileArray(files.lorFiles as any);
 
-        if (missing.length > 0 || lorFiles.length === 0) {
+        if (editingId && !isId(editingId)) {
+          return resolve(res.status(400).json({ error: 'Invalid profileId' }));
+        }
+        // An edit may leave documents out to keep the ones already uploaded
+        if (!editingId && (missing.length > 0 || lorFiles.length === 0)) {
           return resolve(res.status(400).json({ error: 'Missing required documents or LOR files' }));
         }
 
@@ -279,26 +242,42 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           const profileCollection = await getPreferredCollection(db, PROFILE_COLLECTIONS);
           const docCollection = await getPreferredCollection(db, DOC_COLLECTIONS);
 
-          const profileResult = await db.collection(profileCollection).findOneAndUpdate(
-            { counselorId },
-            {
-              $set: {
-                fullName,
-                mobile,
-                email,
-                aadhar,
-                updatedAt: new Date(),
-              },
-              $setOnInsert: {
-                createdAt: new Date(),
-              },
-            },
-            { upsert: true, returnDocument: 'after' }
-          );
+          const details = { fullName, mobile, email, aadhar, updatedAt: new Date() };
+          let profileId: ObjectId;
 
-          const profileId = profileResult.value?._id;
+          if (editingId) {
+            const existing = await db.collection(profileCollection).findOne({ _id: new ObjectId(editingId), ...ownOnly });
+            if (!existing) {
+              return resolve(res.status(404).json({ error: 'Profile not found' }));
+            }
+            profileId = existing._id;
+            await db.collection(profileCollection).updateOne({ _id: profileId }, { $set: details });
 
-          console.log('[COUNSELOR-API] Profile saved:', { counselorId, profileId: String(profileId), profileIdType: typeof profileId });
+            // Newly uploaded documents replace the old ones of the same type
+            const replaced = requiredFiles.filter(file => toSingleFile(files[file.key] as any)).map(file => file.docType);
+            if (lorFiles.length > 0) replaced.push('LOR');
+            await db.collection(docCollection).deleteMany({
+              docType: { $in: replaced },
+              ...(await docsFilter(db, profileCollection, existing))
+            });
+          } else {
+            // Tie older documents to the existing profile before this counselor has two
+            const existing = await db.collection(profileCollection).find({ counselorId }).limit(2).toArray();
+            if (existing.length === 1) {
+              await db.collection(docCollection).updateMany(
+                { profileId: null, counselorId },
+                { $set: { profileId: existing[0]._id } }
+              );
+            }
+
+            const created = await db.collection(profileCollection).insertOne({
+              counselorId,
+              ...details,
+              status: 'Pending',
+              createdAt: new Date()
+            });
+            profileId = created.insertedId;
+          }
 
           const storeFile = async (file: FormidableFile, docType: string) => {
             const buffer = fs.readFileSync(file.filepath);
@@ -312,9 +291,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
               data: buffer,
               uploadedAt: new Date(),
             };
-            console.log('[COUNSELOR-API] About to insert doc:', { docType, fileName: docData.fileName, profileId: String(profileId), hasProfileId: !!profileId });
-            const insertResult = await db.collection(docCollection).insertOne(docData);
-            console.log('[COUNSELOR-API] Doc inserted:', { insertedId: String(insertResult.insertedId), docType });
+            await db.collection(docCollection).insertOne(docData);
             fs.unlinkSync(file.filepath);
           };
 
@@ -340,4 +317,4 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     console.error('Counselor profile API error:', error);
     return res.status(500).json({ error: 'Internal server error' });
   }
-}
+}, ['SUPER_ADMIN', 'COUNSELOR']);

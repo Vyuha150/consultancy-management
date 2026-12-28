@@ -3,7 +3,7 @@
  * Fetches current user profile data
  */
 
-import type { NextApiRequest, NextApiResponse } from 'next';
+import { isAdmin, withAuth } from '../../../lib/auth';
 import { getDatabase } from '../../../lib/mongodb';
 import { ObjectId } from 'mongodb';
 
@@ -41,10 +41,7 @@ function generatePerformanceMetrics(role: string) {
   return baseMetrics[role] || { leadsHandled: 0, conversions: 0, successRate: 0 };
 }
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
+export default withAuth(async (req, res, sessionUser) => {
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
@@ -58,6 +55,10 @@ export default async function handler(
 
     const db = await getDatabase();
     const usersCollection = db.collection('users');
+
+    if (userId !== sessionUser.id && !isAdmin(sessionUser)) {
+      return res.status(403).json({ error: 'You can only view your own profile' });
+    }
 
     const user = await usersCollection.findOne({
       _id: new ObjectId(userId)
@@ -98,4 +99,4 @@ export default async function handler(
     console.error('Error fetching user profile:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
-}
+});

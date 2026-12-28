@@ -4,14 +4,11 @@
  * POST /api/social-media - Create new social media activity/upload
  */
 
-import type { NextApiRequest, NextApiResponse } from 'next';
+import { ADMINS, withAuth } from '../../../lib/auth';
 import { getDatabase, serializeDoc } from '../../../lib/mongodb';
 import { ObjectId } from 'mongodb';
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
+export default withAuth(async (req, res) => {
   try {
     const db = await getDatabase();
 
@@ -84,4 +81,4 @@ export default async function handler(
     console.error('Social media API error:', error);
     return res.status(500).json({ error: 'Internal server error' });
   }
-}
+}, [...ADMINS, 'SOCIAL_MEDIA']);

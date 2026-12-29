@@ -4,7 +4,7 @@ import {
   BarChart3, 
   Plus, 
   Search, 
-  MoreVertical, 
+  Pencil, 
   Facebook, 
   Instagram, 
   Youtube, 
@@ -18,13 +18,12 @@ import {
   X,
   Smartphone,
   CheckCircle2,
-  Trash2,
   AlertCircle
 } from 'lucide-react';
-import { MOCK_CAMPAIGNS } from '../constants';
-import { Campaign, LeadSource } from '../types';
+import { copyText } from '../lib/clipboard';
 
 interface CampaignData {
+  _id?: string;
   id: string;
   name: string;
   platform: string;
@@ -36,10 +35,14 @@ interface CampaignData {
   roi?: number;
 }
 
+const CAMPAIGN_INPUT = 'w-full mt-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none';
+const emptyCampaign = { _id: '', name: '', platform: 'INSTAGRAM', status: 'ACTIVE', budget: 0, leads: 0, conversions: 0, roi: 0 };
 const emptyEntry = { name: '', phone: '', origin: 'Instagram DM', interest: 'WARM', notes: '' };
 
 const SocialMediaManagement: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'campaigns' | 'manual' | 'form-builder'>('campaigns');
+  const [campaignForm, setCampaignForm] = useState<typeof emptyCampaign | null>(null);
+  const [savingCampaign, setSavingCampaign] = useState(false);
   const [entry, setEntry] = useState(emptyEntry);
   const [savingEntry, setSavingEntry] = useState(false);
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
@@ -72,6 +75,33 @@ const SocialMediaManagement: React.FC = () => {
       setLoading(false);
     }
   };
+
+  const handleSaveCampaign = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!campaignForm) return;
+    setSavingCampaign(true);
+    const { _id, ...body } = campaignForm;
+    try {
+      const response = await fetch(`/api/campaigns${_id ? `?id=${_id}` : ''}`, {
+        method: _id ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      if (response.ok) {
+        setCampaignForm(null);
+        fetchCampaigns();
+      } else {
+        const data = await response.json().catch(() => null);
+        alert(data?.error || 'Failed to save the campaign');
+      }
+    } catch {
+      alert('Failed to save the campaign');
+    } finally {
+      setSavingCampaign(false);
+    }
+  };
+
+  const enquiryLink = () => `${window.location.origin}/form/enquiry`;
 
   const handleQuickEntry = async () => {
     if (!entry.name.trim() || !entry.phone.trim()) {
@@ -159,7 +189,7 @@ const SocialMediaManagement: React.FC = () => {
                <div className="text-3xl font-black text-slate-900">
                  {loading ? '...' : campaigns.reduce((sum, c) => sum + (Number(c.conversions) || 0), 0)}
                </div>
-               <div className="mt-2 text-[10px] font-medium text-slate-400 italic">From active campaigns</div>
+               <div className="mt-2 text-[10px] font-medium text-slate-400 italic">From all campaigns</div>
             </div>
             <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm">
                <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Active Campaigns</div>
@@ -179,8 +209,8 @@ const SocialMediaManagement: React.FC = () => {
 
           <div className="bg-white rounded-[40px] border border-slate-100 shadow-sm overflow-hidden">
             <div className="p-6 border-b border-slate-50 flex justify-between items-center">
-               <h3 className="text-sm font-black text-slate-900 uppercase tracking-widest">Active Campaigns</h3>
-               <button className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-700 transition-all">
+               <h3 className="text-sm font-black text-slate-900 uppercase tracking-widest">Campaigns</h3>
+               <button onClick={() => setCampaignForm(emptyCampaign)} className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-700 transition-all">
                  <Plus size={14} /> New Campaign
                </button>
             </div>
@@ -226,8 +256,21 @@ const SocialMediaManagement: React.FC = () => {
                            </span>
                         </td>
                         <td className="px-8 py-6 text-right">
-                          <button className="p-2 text-slate-300 hover:text-slate-600">
-                            <MoreVertical size={18} />
+                          <button
+                            title="Edit campaign"
+                            onClick={() => setCampaignForm({
+                              _id: campaign._id || campaign.id,
+                              name: campaign.name,
+                              platform: campaign.platform,
+                              status: campaign.status,
+                              budget: campaign.budget || 0,
+                              leads: campaign.leads || 0,
+                              conversions: campaign.conversions || 0,
+                              roi: campaign.roi || 0
+                            })}
+                            className="p-2 text-slate-400 hover:text-indigo-600"
+                          >
+                            <Pencil size={16} />
                           </button>
                         </td>
                       </tr>
@@ -299,8 +342,8 @@ const SocialMediaManagement: React.FC = () => {
            <div className="bg-white p-8 rounded-[40px] border border-slate-100 shadow-sm space-y-6">
               <div className="flex justify-between items-start">
                  <div>
-                    <h3 className="text-lg font-black text-slate-900">Landing Page Form</h3>
-                    <p className="text-xs text-slate-500">Public intake form for primary ad traffic.</p>
+                    <h3 className="text-lg font-black text-slate-900">Enquiry Form</h3>
+                    <p className="text-xs text-slate-500">Share this link in ads, posts and messages. Every response becomes a lead.</p>
                  </div>
                  <div className="p-3 bg-emerald-50 text-emerald-600 rounded-2xl">
                     <CheckCircle2 size={24} />
@@ -321,11 +364,8 @@ const SocialMediaManagement: React.FC = () => {
                  </div>
               </div>
               <div className="flex gap-2">
-                 <button className="flex-1 py-4 bg-slate-900 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-800 transition-all">
+                 <button onClick={() => copyText(enquiryLink(), 'Form link copied. You can now share it.')} className="flex-1 py-4 bg-slate-900 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-800 transition-all">
                     Copy Public Link
-                 </button>
-                 <button className="p-4 bg-white border border-slate-100 rounded-2xl text-slate-400 hover:text-indigo-600 transition-all">
-                    <Trash2 size={18} />
                  </button>
               </div>
            </div>
@@ -335,15 +375,61 @@ const SocialMediaManagement: React.FC = () => {
                  <Smartphone size={48} className="text-white" />
               </div>
               <div className="text-center space-y-2">
-                 <h3 className="text-2xl font-black">Mobile Optimized</h3>
+                 <h3 className="text-2xl font-black">Works on Mobile</h3>
                  <p className="text-indigo-100/70 text-sm leading-relaxed max-w-xs mx-auto">
-                    All forms are automatically generated as Progressive Web Apps (PWA) for zero-friction mobile lead intake.
+                    The form works on phones, so students can fill it in straight from a post or message.
                  </p>
               </div>
-              <button className="mt-4 w-full py-4 bg-white text-indigo-600 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-50 transition-all">
-                 Preview Mobile View
+              <button onClick={() => window.open(enquiryLink(), '_blank')} className="mt-4 w-full py-4 bg-white text-indigo-600 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-50 transition-all">
+                 Open Form
               </button>
            </div>
+        </div>
+      )}
+
+      {campaignForm && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <form onSubmit={handleSaveCampaign} className="bg-white rounded-2xl w-full max-w-md p-6 space-y-4">
+            <h3 className="text-lg font-black text-slate-900">{campaignForm._id ? 'Edit Campaign' : 'New Campaign'}</h3>
+            <label className="block text-xs font-bold text-slate-600">
+              Name *
+              <input name="name" required className={CAMPAIGN_INPUT} value={campaignForm.name} onChange={e => setCampaignForm({ ...campaignForm, name: e.target.value })} />
+            </label>
+            <div className="grid grid-cols-2 gap-4">
+              <label className="block text-xs font-bold text-slate-600">
+                Platform
+                <select name="platform" className={CAMPAIGN_INPUT} value={campaignForm.platform} onChange={e => setCampaignForm({ ...campaignForm, platform: e.target.value })}>
+                  {['FACEBOOK', 'INSTAGRAM', 'GOOGLE', 'YOUTUBE', 'WHATSAPP', 'LINKEDIN', 'EMAIL'].map(p => <option key={p}>{p}</option>)}
+                </select>
+              </label>
+              <label className="block text-xs font-bold text-slate-600">
+                Status
+                <select name="status" className={CAMPAIGN_INPUT} value={campaignForm.status} onChange={e => setCampaignForm({ ...campaignForm, status: e.target.value })}>
+                  {['ACTIVE', 'PAUSED', 'COMPLETED'].map(s => <option key={s}>{s}</option>)}
+                </select>
+              </label>
+              {([['budget', 'Budget'], ['roi', 'ROI %'], ['leads', 'Leads'], ['conversions', 'Conversions']] as const).map(([key, label]) => (
+                <label key={key} className="block text-xs font-bold text-slate-600">
+                  {label}
+                  <input
+                    name={key}
+                    type="number"
+                    step="any"
+                    min={key === 'roi' ? undefined : 0}
+                    className={CAMPAIGN_INPUT}
+                    value={campaignForm[key]}
+                    onChange={e => setCampaignForm({ ...campaignForm, [key]: e.target.value as any })}
+                  />
+                </label>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setCampaignForm(null)} className="px-4 py-2 text-sm font-bold text-slate-500">Cancel</button>
+              <button type="submit" disabled={savingCampaign} className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-bold disabled:opacity-60">
+                {savingCampaign ? 'Saving...' : 'Save Campaign'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

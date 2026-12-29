@@ -84,10 +84,6 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
             </div>
           </div>
           
-          <div className="flex items-center gap-3 text-indigo-200 text-sm bg-indigo-700/50 p-3 rounded-xl inline-flex">
-            <div className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.8)]"></div>
-            <span className="font-medium">All systems operational in your region</span>
-          </div>
         </div>
       </div>
 
@@ -97,16 +93,6 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
           <div className="text-center lg:text-left">
             <h2 className="text-3xl font-bold text-slate-900 tracking-tight">Sign In</h2>
             <p className="text-slate-500 mt-2 font-medium">Access your educational consultancy workspace</p>
-          </div>
-
-          <div className="flex p-1 bg-slate-100 rounded-xl">
-            <button 
-              type="button"
-              className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-bold bg-white shadow-sm text-indigo-600"
-            >
-              <Mail size={18} />
-              Email Login
-            </button>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-6">
@@ -128,7 +114,7 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
                   </div>
                   <input 
                     type="email"
-                    placeholder="super@edulead.com"
+                    placeholder="you@company.com"
                     className="w-full pl-11 pr-4 py-3.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all font-medium"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
@@ -140,7 +126,7 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
               <div className="space-y-2">
                 <div className="flex justify-between items-center">
                   <label className="text-sm font-semibold text-slate-700">Password</label>
-                  <button type="button" className="text-xs text-indigo-600 font-bold hover:underline">Forgot password?</button>
+                  <span className="text-xs text-slate-500">Forgot it? Ask your admin to reset it.</span>
                 </div>
                 <div className="relative group">
                   <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400 group-focus-within:text-indigo-500 transition-colors">
@@ -158,15 +144,6 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              <input 
-                type="checkbox" 
-                id="remember" 
-                className="w-4 h-4 rounded-md border-slate-300 text-indigo-600 focus:ring-indigo-500 transition-all" 
-              />
-              <label htmlFor="remember" className="text-xs text-slate-600 font-medium">Trust this device for 30 days (Session persistence)</label>
-            </div>
-
             <button 
               type="submit"
               disabled={isSubmitting}
@@ -181,16 +158,6 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
             </button>
           </form>
 
-          <div className="pt-8 text-center border-t border-slate-100 space-y-2">
-             <div className="flex items-center justify-center gap-2 text-[10px] text-slate-400">
-               <Shield size={12} />
-               <span>Secured by EduLead Guard SSL</span>
-             </div>
-             <p className="text-[10px] text-slate-300">
-               Authorized Device: Chrome 124 (macOS) <br />
-               Last Login: Today, 09:12 AM from Mumbai, IN
-             </p>
-          </div>
         </div>
       </div>
     </div>

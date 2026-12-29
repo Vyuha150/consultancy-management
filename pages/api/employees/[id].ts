@@ -1,7 +1,8 @@
 /**
- * PATCH /api/employees/[id] - Lock or unlock an account, or change its task capacity
+ * PATCH /api/employees/[id] - Lock or unlock an account, change its task capacity, or reset its password
  */
 
+import bcrypt from 'bcryptjs';
 import { ObjectId } from 'mongodb';
 import { getDatabase } from '../../../lib/mongodb';
 import { ADMINS, withAuth } from '../../../lib/auth';
@@ -12,7 +13,7 @@ export default withAuth(async (req, res, user) => {
   }
 
   try {
-    const { isLocked, maxCapacity } = req.body || {};
+    const { isLocked, maxCapacity, password } = req.body || {};
     const updates: any = {};
 
     if (isLocked !== undefined) {
@@ -24,6 +25,10 @@ export default withAuth(async (req, res, user) => {
       const capacity = Number(maxCapacity);
       if (!Number.isInteger(capacity) || capacity < 1) return res.status(400).json({ error: 'Capacity must be a whole number of at least 1' });
       updates.maxCapacity = capacity;
+    }
+    if (password !== undefined) {
+      if (typeof password !== 'string' || password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
+      updates.password = await bcrypt.hash(password, 10);
     }
     if (Object.keys(updates).length === 0) {
       return res.status(400).json({ error: 'Nothing to update' });

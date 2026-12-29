@@ -52,7 +52,11 @@ const StatCard = ({ title, value, subValue, icon: Icon, trend, trendType, color 
   </div>
 );
 
-const Dashboard: React.FC = () => {
+interface DashboardProps {
+  onViewStaff?: () => void;
+}
+
+const Dashboard: React.FC<DashboardProps> = ({ onViewStaff }) => {
   const [leads, setLeads] = useState<any[]>([]);
   const [tasks, setTasks] = useState<any[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
@@ -365,13 +369,6 @@ const Dashboard: React.FC = () => {
             <FileUp size={18} className="text-indigo-600" />
             Upload Lead Sheet
           </button>
-          <button 
-            disabled
-            className="flex items-center gap-2 px-4 py-2.5 bg-slate-100 border border-slate-200 rounded-xl text-sm font-bold text-slate-400 cursor-not-allowed transition-all shadow-sm opacity-50"
-          >
-            <Zap size={18} className="text-slate-400" />
-            AI Review Queue
-          </button>
           <button className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl text-sm font-bold hover:bg-indigo-700 transition-all shadow-lg shadow-indigo-100" onClick={() => setShowAssignmentModal(true)}>
             <Plus size={18} />
             New Assignment
@@ -500,7 +497,7 @@ const Dashboard: React.FC = () => {
         <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
           <div className="flex items-center justify-between mb-6">
             <h3 className="text-lg font-bold text-slate-900">Staff Productivity</h3>
-            <button className="text-indigo-600 text-xs font-bold hover:underline">View All</button>
+            {onViewStaff && <button onClick={onViewStaff} className="text-indigo-600 text-xs font-bold hover:underline">View All</button>}
           </div>
           <div className="space-y-4">
             {staffPerformance.length > 0 ? (
@@ -576,9 +573,6 @@ const Dashboard: React.FC = () => {
               <DollarSign size={20} className="text-emerald-500" />
               Referral Payouts
             </h3>
-            <button className="p-2 bg-slate-50 text-slate-400 hover:text-indigo-600 rounded-lg transition-colors">
-               <Plus size={16} />
-            </button>
           </div>
           <div className="divide-y divide-slate-50">
             {referralPayouts.length > 0 ? (
@@ -600,11 +594,6 @@ const Dashboard: React.FC = () => {
               </div>
             )}
           </div>
-          {referralPayouts.length > 0 && (
-            <button className="w-full mt-6 py-3 bg-slate-900 text-white rounded-2xl text-xs font-bold hover:bg-slate-800 transition-all">
-              Process All Payouts
-            </button>
-          )}
         </div>
       </div>
 

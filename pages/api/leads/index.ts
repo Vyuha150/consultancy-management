@@ -9,19 +9,28 @@ import { ObjectId } from 'mongodb';
 import { getDatabase, serializeDoc } from '../../../lib/mongodb';
 import { ADMINS, isAdmin, withAuth } from '../../../lib/auth';
 import { createLead } from '../../../lib/leads';
+import { escapeRegex } from '../../../lib/validation';
 
 export default withAuth(async (req, res, user) => {
   try {
     const db = await getDatabase();
 
     if (req.method === 'GET') {
-      const { limit, pipeline, stage, source, status, assignedTo } = req.query;
+      const { limit, pipeline, stage, source, status, assignedTo, q } = req.query;
 
       const query: any = {};
       if (pipeline || stage) query.pipeline = String(pipeline || stage);
       if (source) query.source = String(source);
       if (status) query.status = String(status);
       if (assignedTo) query.assignedTo = String(assignedTo);
+
+      if (q) {
+        const match = { $regex: escapeRegex(String(q)), $options: 'i' };
+        query.$or = [{ name: match }, { phone: match }, { email: match }];
+      }
+      // Telecallers see the leads assigned to them; the agent manager sees referrals
+      if (user.role === 'TELECALLER') query.assignedTo = user.id;
+      if (user.role === 'AGENT_MANAGER') query.source = 'REFERRAL';
 
       const cursor = db.collection('leads').find(query).sort({ createdAt: -1 });
       const limitNum = parseInt(limit as string, 10);
@@ -31,7 +40,11 @@ export default withAuth(async (req, res, user) => {
     }
 
     if (req.method === 'POST') {
-      const result = await createLead(db, req.body);
+      const input = { ...req.body };
+      if (user.role === 'AGENT_MANAGER') input.source = 'REFERRAL';
+      // A telecaller keeps the leads they bring in
+      if (user.role === 'TELECALLER') input.assignedTo = user.id;
+      const result = await createLead(db, input);
       if ('error' in result) return res.status(result.status).json({ error: result.error });
       return res.status(201).json(serializeDoc({ id: result.lead._id, ...result.lead }));
     }
@@ -50,9 +63,15 @@ export default withAuth(async (req, res, user) => {
         return res.status(400).json({ error: 'Valid lead id(s) required' });
       }
 
+      const owner = ObjectId.isValid(assignedTo) && await db.collection('users').findOne({ _id: new ObjectId(assignedTo) });
+      if (!owner) return res.status(400).json({ error: 'That staff member no longer exists' });
+
       await db.collection('leads').updateMany(
         { _id: { $in: leadIds.map(leadId => new ObjectId(leadId)) } },
-        { $set: { assignedTo, updatedAt: new Date() } }
+        {
+          $set: { assignedTo, updatedAt: new Date() },
+          $push: { activity: { text: `Assigned to ${owner.name}`, by: user.name, at: new Date() } } as any
+        }
       );
       return res.status(200).json({ success: true });
     }
@@ -63,6 +82,6 @@ export default withAuth(async (req, res, user) => {
     res.status(500).json({ error: 'Failed to process request' });
   }
 }, {
-  GET: [...ADMINS, 'COUNSELOR', 'SOCIAL_MEDIA', 'AI_OPERATOR'],
-  '*': [...ADMINS, 'COUNSELOR', 'SOCIAL_MEDIA', 'AI_OPERATOR', 'TELECALLER', 'FIELD_MARKETING']
+  GET: [...ADMINS, 'COUNSELOR', 'SOCIAL_MEDIA', 'AI_OPERATOR', 'TELECALLER', 'AGENT_MANAGER'],
+  '*': [...ADMINS, 'COUNSELOR', 'SOCIAL_MEDIA', 'AI_OPERATOR', 'TELECALLER', 'FIELD_MARKETING', 'AGENT_MANAGER']
 });

@@ -25,22 +25,6 @@ function getDepartmentByRole(role: string, team?: string): string {
   return roleMap[role] || 'Sales';
 }
 
-// Generate realistic performance metrics based on role
-function generatePerformanceMetrics(role: string) {
-  const baseMetrics: Record<string, any> = {
-    'SUPER_ADMIN': { leadsHandled: 0, conversions: 0, successRate: 0 },
-    'ADMIN': { leadsHandled: 0, conversions: 0, successRate: 0 },
-    'TELECALLER': { leadsHandled: 156, conversions: 42, successRate: 26.9 },
-    'COUNSELOR': { leadsHandled: 89, conversions: 67, successRate: 75.3 },
-    'SOCIAL_MEDIA': { leadsHandled: 234, conversions: 98, successRate: 41.9 },
-    'FIELD_MARKETING': { leadsHandled: 78, conversions: 45, successRate: 57.7 },
-    'AGENT_MANAGER': { leadsHandled: 123, conversions: 87, successRate: 70.7 },
-    'AI_OPERATOR': { leadsHandled: 567, conversions: 234, successRate: 41.3 }
-  };
-  
-  return baseMetrics[role] || { leadsHandled: 0, conversions: 0, successRate: 0 };
-}
-
 export default withAuth(async (req, res, sessionUser) => {
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' });
@@ -71,11 +55,10 @@ export default withAuth(async (req, res, sessionUser) => {
     // Get department from role if not set
     const department = user.department || user.team || getDepartmentByRole(user.role, user.team);
     
-    // Get or generate performance metrics
-    const performanceMetrics = user.performanceMetrics || generatePerformanceMetrics(user.role);
-    
-    // Generate phone number if not exists
-    const phone = user.phone || `+91-${Math.floor(7000000000 + Math.random() * 2999999999)}`;
+    // Figures come from the leads assigned to this person
+    const leads = db.collection('leads');
+    const leadsHandled = await leads.countDocuments({ assignedTo: userId });
+    const conversions = await leads.countDocuments({ assignedTo: userId, pipeline: 'CONVERTED' });
 
     // Return safe user data
     res.status(200).json({
@@ -85,14 +68,14 @@ export default withAuth(async (req, res, sessionUser) => {
       role: user.role,
       status: user.status || 'ACTIVE',
       avatar: user.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${user.email}`,
-      phone: phone,
+      phone: user.phone || '',
       department: department,
       joinDate: user.createdAt ? user.createdAt.toISOString() : new Date().toISOString(),
       lastLogin: user.lastLogin ? user.lastLogin.toISOString() : new Date().toISOString(),
       performanceMetrics: {
-        leadsHandled: performanceMetrics.leadsHandled || 0,
-        conversions: performanceMetrics.conversions || 0,
-        successRate: performanceMetrics.successRate || 0
+        leadsHandled,
+        conversions,
+        successRate: leadsHandled > 0 ? (conversions / leadsHandled) * 100 : 0
       }
     });
   } catch (error) {

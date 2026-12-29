@@ -21,6 +21,7 @@ const AppContent: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
+  const [leadsVersion, setLeadsVersion] = useState(0); // bumped when a lead changes, so lists reload
   const [loading, setLoading] = useState(true);
 
   // Check for stored user on mount
@@ -104,13 +105,18 @@ const AppContent: React.FC = () => {
 
     switch (activeTab) {
       case 'dashboard':
-        return <Dashboard />;
+        return (
+          <Dashboard
+            onViewStaff={currentUser.role === UserRole.AI_OPERATOR ? undefined : () => setActiveTab('employees')}
+          />
+        );
       case 'assignment':
         return <ProjectAssignmentCenter onLeadClick={handleLeadSelect} />;
       case 'leads':
         return (
           <LeadManagement 
             onLeadClick={handleLeadSelect} 
+            refreshKey={leadsVersion}
             currentUserRole={currentUser.role}
             currentUserId={currentUser.id}
           />
@@ -138,7 +144,7 @@ const AppContent: React.FC = () => {
       case 'field':
         return <FieldMarketing currentUserRole={currentUser.role} />;
       case 'referrals':
-        return <ReferralManagement />;
+        return <ReferralManagement onLeadClick={handleLeadSelect} refreshKey={leadsVersion} />;
       case 'employees':
         return <EmployeeProductivity />;
       case 'settings':
@@ -178,11 +184,15 @@ const AppContent: React.FC = () => {
       setActiveTab={setActiveTab} 
       currentUser={currentUser} 
       onLogout={handleLogout}
+      onLeadClick={handleLeadSelect}
     >
       {renderContent()}
       {selectedLead && (
         <LeadDetail 
+          key={selectedLead.id}
           lead={selectedLead} 
+          currentUser={currentUser}
+          onChanged={() => setLeadsVersion(v => v + 1)}
           onClose={() => setSelectedLead(null)} 
         />
       )}

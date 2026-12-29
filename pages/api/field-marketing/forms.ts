@@ -2,8 +2,10 @@
  * Seminar Forms API
  * GET /api/field-marketing/forms - List seminar forms
  * POST /api/field-marketing/forms - Create a seminar form
+ * PATCH /api/field-marketing/forms?id= - Open or close a seminar form
  */
 
+import { ObjectId } from 'mongodb';
 import { getDatabase, serializeDoc } from '../../../lib/mongodb';
 import { ADMINS, withAuth } from '../../../lib/auth';
 import { isDate } from '../../../lib/validation';
@@ -18,7 +20,7 @@ export default withAuth(async (req, res, user) => {
     }
 
     if (req.method === 'POST') {
-      const { title, description, eventDate, location } = req.body;
+      const { title, description, eventDate, location, isActive } = req.body;
       if (!title || !isDate(eventDate)) {
         return res.status(400).json({ error: 'Title and a valid event date are required' });
       }
@@ -28,12 +30,24 @@ export default withAuth(async (req, res, user) => {
         eventDate,
         location: location || '',
         createdBy: user.name,
-        isActive: true,
+        isActive: isActive !== false,
         responses: 0,
         createdAt: new Date()
       };
       const result = await forms.insertOne(form);
       return res.status(201).json(serializeDoc({ _id: result.insertedId, ...form }));
+    }
+
+    if (req.method === 'PATCH') {
+      if (!req.query.id || typeof req.body?.isActive !== 'boolean') {
+        return res.status(400).json({ error: 'Form ID and isActive are required' });
+      }
+      const { matchedCount } = await forms.updateOne(
+        { _id: new ObjectId(req.query.id as string) },
+        { $set: { isActive: req.body.isActive } }
+      );
+      if (matchedCount === 0) return res.status(404).json({ error: 'Form not found' });
+      return res.status(200).json({ success: true });
     }
 
     return res.status(405).json({ error: 'Method not allowed' });

@@ -12,7 +12,7 @@ import {
   ArrowRightCircle, Check, Repeat, Mail, Bell, 
   ArrowRight, FileText, CalendarClock, LayoutDashboard, Download,
   CheckSquare, BookOpen, Fingerprint, GraduationCap, Unlock,
-  ArrowUpDown, Timer, Layers, Loader
+  ArrowUpDown, KeyRound, Layers, Loader
 } from 'lucide-react';
 import { LineChart, Line, ResponsiveContainer, YAxis, Tooltip, AreaChart, Area, PieChart, Pie, Cell } from 'recharts';
 import { User, EmployeeStats, UserRole, Project, LeadSource, Task } from '../types';
@@ -38,6 +38,8 @@ const EmployeeProductivity: React.FC = () => {
   const [rescheduleModal, setRescheduleModal] = useState<{ taskId: string; dueDate: string } | null>(null);
   const [noteModal, setNoteModal] = useState<{ taskId: string; note: string } | null>(null);
   const [rebalanceModal, setRebalanceModal] = useState<{ userId: string; allocations: number } | null>(null);
+  const [passwordModal, setPasswordModal] = useState<{ userId: string; name: string; password: string } | null>(null);
+  const [allocationSource, setAllocationSource] = useState<string>('ALL');
   const [lockModal, setLockModal] = useState<{ userId: string; locked: boolean } | null>(null);
   const [showCreateAccountModal, setShowCreateAccountModal] = useState(false);
   const [newAccount, setNewAccount] = useState({
@@ -108,7 +110,7 @@ const EmployeeProductivity: React.FC = () => {
         }, 2000);
       } else {
         const error = await response.json();
-        setAccountError(error.message || 'Failed to create account');
+        setAccountError(error.message || error.error || 'Failed to create account');
       }
     } catch (error) {
       console.error('Account creation error:', error);
@@ -167,6 +169,10 @@ const EmployeeProductivity: React.FC = () => {
     }
   };
 
+  const unassignedLeads = leads.filter((l: any) => !l.assignedTo && !['CONVERTED', 'LOST'].includes(l.pipeline));
+  const allocatable = unassignedLeads.filter((l: any) => allocationSource === 'ALL' || l.source === allocationSource);
+  const allocationCount = Math.min(allocationVolume, allocatable.length);
+
   const normalizeStats = (stats?: any) => ({
     completedTasks: 0,
     pendingTasks: 0,
@@ -176,8 +182,8 @@ const EmployeeProductivity: React.FC = () => {
     completionRate: 0,
     capacity: 0,
     maxCapacity: 10,
-    leadsGenerated: 0,
-    slaHistory: [],
+    leadsAssigned: 0,
+    conversions: 0,
     sourceSplit: [],
     ...stats
   });
@@ -191,6 +197,11 @@ const EmployeeProductivity: React.FC = () => {
       const inProgressCount = userTasks.filter((t: any) => t.status === 'IN_PROGRESS').length;
       const overdueCount = userTasks.filter((t: any) => t.status === 'OVERDUE').length;
       const completionRate = userTasks.length > 0 ? Math.round((completedCount / userTasks.length) * 100) : 0;
+      const userLeads = leads.filter((l: any) => l.assignedTo === userId);
+      const sourceSplit = [...new Set(userLeads.map((l: any) => l.source))].map(source => ({
+        source,
+        count: userLeads.filter((l: any) => l.source === source).length
+      }));
 
       return {
         ...u,
@@ -201,11 +212,14 @@ const EmployeeProductivity: React.FC = () => {
           inProgressTasks: inProgressCount,
           overdueTasks: overdueCount,
           totalTasks: userTasks.length,
-          completionRate
+          completionRate,
+          leadsAssigned: userLeads.length,
+          conversions: userLeads.filter((l: any) => l.pipeline === 'CONVERTED').length,
+          sourceSplit
         })
       };
     });
-  }, [employees, tasks]);
+  }, [employees, tasks, leads]);
 
   const selectedEmployee = useMemo(() => enrichedEmployees.find(u => (u._id || u.id) === selectedUserId), [selectedUserId, enrichedEmployees]);
   const selectedStats = useMemo(() => selectedEmployee?.stats, [selectedEmployee]);
@@ -220,8 +234,9 @@ const EmployeeProductivity: React.FC = () => {
       if (!stats) return matchesSearch && matchesTeam;
 
       if (activeKpiFilter === 'overdue' && stats.overdueTasks === 0) return false;
-      if (activeKpiFilter === 'high_sla' && stats.completionRate < 95) return false;
-      if (activeKpiFilter === 'conversions' && stats.completedTasks < 15) return false;
+      if (activeKpiFilter === 'tasks' && stats.totalTasks === 0) return false;
+      if (activeKpiFilter === 'in_progress' && stats.inProgressTasks === 0) return false;
+      if (activeKpiFilter === 'completed' && stats.completedTasks === 0) return false;
 
       return matchesSearch && matchesTeam;
     });
@@ -246,7 +261,7 @@ const EmployeeProductivity: React.FC = () => {
   const totalEmployees = enrichedEmployees.length;
 
   const leadSourceCounts = useMemo(() => {
-    return leads.reduce((acc: Record<string, number>, lead: any) => {
+    return unassignedLeads.reduce((acc: Record<string, number>, lead: any) => {
       const source = lead.source || 'UNKNOWN';
       acc[source] = (acc[source] || 0) + 1;
       return acc;
@@ -269,11 +284,74 @@ const EmployeeProductivity: React.FC = () => {
     }
   };
 
+  // Give this person the oldest unassigned leads, up to the chosen number
+  const handleAllocateLeads = async () => {
+    if (!selectedUserId || allocationCount === 0) return;
+    setTaskActionLoading(selectedUserId);
+    try {
+      const ids = allocatable.slice(-allocationCount).map((l: any) => l._id);
+      const response = await fetch('/api/leads', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids, assignedTo: selectedUserId })
+      });
+      if (response.ok) {
+        alert(`${ids.length} lead(s) assigned to ${selectedEmployee?.name}`);
+        fetchLeads();
+      } else {
+        const data = await response.json().catch(() => null);
+        alert(data?.error || 'The leads could not be assigned');
+      }
+    } catch {
+      alert('The leads could not be assigned');
+    } finally {
+      setTaskActionLoading(null);
+    }
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passwordModal) return;
+    try {
+      const response = await fetch(`/api/employees/${passwordModal.userId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: passwordModal.password })
+      });
+      if (response.ok) {
+        alert(`Password reset for ${passwordModal.name}. Share the new password with them.`);
+        setPasswordModal(null);
+      } else {
+        const data = await response.json().catch(() => null);
+        alert(data?.error || 'The password could not be reset');
+      }
+    } catch {
+      alert('The password could not be reset');
+    }
+  };
+
+  const handleExport = () => {
+    const rows = sortedAndFilteredEmployees.map(u => [
+      u.name, u.role, u.stats.totalTasks, u.stats.completedTasks, u.stats.overdueTasks,
+      u.stats.completionRate, u.stats.leadsAssigned, u.stats.conversions, u.stats.maxCapacity
+    ]);
+    const header = ['Name', 'Role', 'Tasks', 'Completed', 'Overdue', 'Completion %', 'Leads', 'Conversions', 'Capacity'];
+    // A leading = + - @ in a name would run as a formula in Excel
+    const cell = (v: any) => `"${String(v ?? '').replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
+    const csv = '\ufeff' + [header, ...rows].map(row => row.map(cell).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'staff-performance.csv';
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
   const toggleProject = (id: string) => {
     setExpandedProjects(prev => prev.includes(id) ? prev.filter(p => p !== id) : [...prev, id]);
   };
 
-  const handleSort = (key: keyof EmployeeStats | 'name') => {
+  const handleSort = (key: string) => {
     let direction: 'asc' | 'desc' = 'desc';
     if (sortConfig && sortConfig.key === key && sortConfig.direction === 'desc') {
       direction = 'asc';
@@ -523,7 +601,7 @@ const EmployeeProductivity: React.FC = () => {
       {sortedAndFilteredEmployees.map(user => {
           const userId = user._id || user.id;
           const stats = normalizeStats(user.stats);
-          const completionRate = stats.completedTasks + stats.pendingTasks > 0 ? Math.round((stats.completedTasks / (stats.completedTasks + stats.pendingTasks)) * 100) : 0;
+          const completionRate = stats.completionRate;
 
           return (
             <div 
@@ -534,7 +612,7 @@ const EmployeeProductivity: React.FC = () => {
                   <div className="flex items-center gap-4">
                     <div className="relative">
                       <img src={user.avatar || 'https://picsum.photos/seed/user/100'} className="w-16 h-16 rounded-[24px] object-cover shadow-xl border-4 border-white" />
-                      <div className={`absolute -bottom-1 -right-1 w-5 h-5 rounded-full border-4 border-white ${user.isOnline ? 'bg-emerald-500' : 'bg-slate-300'}`}></div>
+                      <div className={`absolute -bottom-1 -right-1 w-5 h-5 rounded-full border-4 border-white ${user.isLocked ? 'bg-rose-500' : 'bg-emerald-500'}`}></div>
                     </div>
                     <div>
                        <h3 className="text-lg font-black text-slate-900 leading-tight group-hover:text-indigo-600 transition-colors">{user.name || 'Unnamed'}</h3>
@@ -543,9 +621,9 @@ const EmployeeProductivity: React.FC = () => {
                   </div>
                   <div className="text-right">
                      <div className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Load</div>
-                     <div className="text-lg font-black text-slate-900 mt-0.5">{stats.capacity}/10</div>
+                     <div className="text-lg font-black text-slate-900 mt-0.5">{stats.capacity}/{stats.maxCapacity}</div>
                      <div className="w-16 h-1.5 bg-slate-50 rounded-full mt-1.5 overflow-hidden ml-auto">
-                        <div className={`h-full rounded-full transition-all duration-1000 ${getCapacityColor(stats.capacity)}`} style={{ width: `${(stats.capacity/stats.maxCapacity)*100}%` }}></div>
+                        <div className={`h-full rounded-full transition-all duration-1000 ${getCapacityColor(stats.capacity)}`} style={{ width: `${Math.min(100, (stats.capacity/stats.maxCapacity)*100)}%` }}></div>
                      </div>
                   </div>
                </div>
@@ -560,10 +638,10 @@ const EmployeeProductivity: React.FC = () => {
                   </div>
                   <div className="bg-slate-50/50 p-4 rounded-3xl space-y-1 border border-transparent hover:border-indigo-100 transition-colors">
                      <div className="flex items-center justify-between">
-                        <span className="text-2xl font-black text-slate-900 tabular-nums">{stats.leadsGenerated}</span>
+                        <span className="text-2xl font-black text-slate-900 tabular-nums">{stats.leadsAssigned}</span>
                         <Zap size={16} className="text-indigo-500" />
                      </div>
-                     <div className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Leads Gen</div>
+                     <div className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Leads</div>
                   </div>
                </div>
 
@@ -571,20 +649,12 @@ const EmployeeProductivity: React.FC = () => {
                   <div className="flex items-center justify-between gap-6">
                      <div className="flex-1 space-y-2.5">
                         <div className="flex justify-between text-[9px] font-black text-slate-400 uppercase tracking-widest">
-                           <span>Progress Ring</span>
+                           <span>Tasks Completed</span>
                            <span className="text-indigo-600">{completionRate}%</span>
                         </div>
                         <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden shadow-inner">
                            <div className="h-full bg-indigo-600 rounded-full transition-all duration-1000" style={{ width: `${completionRate}%` }}></div>
                         </div>
-                     </div>
-                     <div className="w-20 h-10 flex flex-col items-center">
-                        <ResponsiveContainer width="100%" height="100%">
-                           <AreaChart data={stats.slaHistory}>
-                              <Area type="monotone" dataKey="value" stroke="#6366f1" fill="#6366f1" fillOpacity={0.1} strokeWidth={2} dot={false} />
-                           </AreaChart>
-                        </ResponsiveContainer>
-                        <span className="text-[8px] font-black text-indigo-400 uppercase tracking-tighter mt-1">SLA Trend</span>
                      </div>
                   </div>
 
@@ -595,7 +665,7 @@ const EmployeeProductivity: React.FC = () => {
                            <div 
                               key={idx} 
                               className={`h-full ${getSourceColor(s.source)} transition-all duration-700`} 
-                            style={{ width: `${stats.leadsGenerated > 0 ? (s.count / stats.leadsGenerated) * 100 : 0}%` }}
+                            style={{ width: `${stats.leadsAssigned > 0 ? (s.count / stats.leadsAssigned) * 100 : 0}%` }}
                               title={`${s.source}: ${s.count}`}
                            />
                         ))}
@@ -613,11 +683,11 @@ const EmployeeProductivity: React.FC = () => {
           <div className="flex items-center gap-4">
             <h3 className="text-sm font-black text-slate-900 uppercase tracking-[0.2em]">Detailed Productivity Ledger</h3>
             <div className="px-3 py-1 bg-indigo-50 text-indigo-600 text-[10px] font-black uppercase tracking-widest rounded-full border border-indigo-100">
-               {sortedAndFilteredEmployees.length} Staff Profiles Active
+               {sortedAndFilteredEmployees.length} Staff
             </div>
           </div>
-          <button className="flex items-center gap-2 text-indigo-600 text-[10px] font-black uppercase tracking-widest hover:underline">
-            <Download className="w-4 h-4" /> Export Performance Matrix
+          <button onClick={handleExport} className="flex items-center gap-2 text-indigo-600 text-[10px] font-black uppercase tracking-widest hover:underline">
+            <Download className="w-4 h-4" /> Export
           </button>
         </div>
         <div className="overflow-x-auto">
@@ -638,7 +708,7 @@ const EmployeeProductivity: React.FC = () => {
                   <div className="flex items-center justify-center gap-2">Completed <ArrowUpDown size={12} /></div>
                 </th>
                 <th 
-                  onClick={() => handleSort('leadsGenerated')}
+                  onClick={() => handleSort('leadsAssigned')}
                   className="px-8 py-5 text-[10px] font-black text-slate-400 uppercase tracking-widest text-center cursor-pointer hover:text-indigo-600 transition-colors"
                 >
                   <div className="flex items-center justify-center gap-2">Leads <ArrowUpDown size={12} /></div>
@@ -650,12 +720,11 @@ const EmployeeProductivity: React.FC = () => {
                   <div className="flex items-center justify-center gap-2 text-rose-500">Overdue <ArrowUpDown size={12} /></div>
                 </th>
                 <th 
-                  onClick={() => handleSort('slaPercentage')}
+                  onClick={() => handleSort('completionRate')}
                   className="px-8 py-5 text-[10px] font-black text-slate-400 uppercase tracking-widest cursor-pointer hover:text-indigo-600 transition-colors"
                 >
-                  <div className="flex items-center gap-2">SLA % <ArrowUpDown size={12} /></div>
+                  <div className="flex items-center gap-2">Completion <ArrowUpDown size={12} /></div>
                 </th>
-                <th className="px-8 py-5 text-[10px] font-black text-slate-400 uppercase tracking-widest">Avg Resp</th>
                 <th className="px-8 py-5 text-[10px] font-black text-slate-400 uppercase tracking-widest text-center">Projects</th>
                 <th className="px-8 py-5 text-[10px] font-black text-slate-400 uppercase tracking-widest">Workload</th>
                 <th className="px-8 py-5 text-right">Actions</th>
@@ -673,9 +742,9 @@ const EmployeeProductivity: React.FC = () => {
                         <img src={user.avatar || 'https://picsum.photos/seed/user/100'} className="w-10 h-10 rounded-xl object-cover shadow-sm group-hover:scale-105 transition-transform" />
                         <div>
                           <div className="text-sm font-black text-slate-900 group-hover:text-indigo-600 transition-colors">{user.name || 'Unnamed'}</div>
-                          <div className={`text-[9px] font-bold uppercase tracking-wider flex items-center gap-1.5 ${user.isOnline ? 'text-emerald-500' : 'text-slate-300'}`}>
-                             <div className={`w-1.5 h-1.5 rounded-full ${user.isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'}`}></div>
-                             {user.isOnline ? 'Active' : 'Offline'}
+                          <div className={`text-[9px] font-bold uppercase tracking-wider flex items-center gap-1.5 ${user.isLocked ? 'text-rose-500' : 'text-emerald-500'}`}>
+                             <div className={`w-1.5 h-1.5 rounded-full ${user.isLocked ? 'bg-rose-500' : 'bg-emerald-500'}`}></div>
+                             {user.isLocked ? 'Locked' : 'Active'}
                           </div>
                         </div>
                       </div>
@@ -684,19 +753,14 @@ const EmployeeProductivity: React.FC = () => {
                       <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">{user.role || 'UNASSIGNED'}</span>
                     </td>
                     <td className="px-8 py-6 text-center text-sm font-black text-slate-700">{stats.completedTasks}</td>
-                    <td className="px-8 py-6 text-center text-sm font-black text-indigo-600">{stats.leadsGenerated}</td>
+                    <td className="px-8 py-6 text-center text-sm font-black text-indigo-600">{stats.leadsAssigned}</td>
                     <td className="px-8 py-6 text-center text-sm font-black text-rose-600">{stats.overdueTasks}</td>
                     <td className="px-8 py-6">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-black text-slate-900">{stats.slaPercentage || 0}%</span>
+                        <span className="text-sm font-black text-slate-900">{stats.completionRate}%</span>
                         <div className="w-12 h-1 bg-slate-100 rounded-full overflow-hidden">
-                          <div className={`h-full ${stats.slaPercentage > 90 ? 'bg-emerald-500' : 'bg-amber-500'}`} style={{ width: `${stats.slaPercentage || 0}%` }} />
+                          <div className={`h-full ${stats.completionRate > 90 ? 'bg-emerald-500' : 'bg-amber-500'}`} style={{ width: `${stats.completionRate}%` }} />
                         </div>
-                      </div>
-                    </td>
-                    <td className="px-8 py-6">
-                      <div className="flex items-center gap-2 text-xs font-bold text-slate-600">
-                        <Timer size={14} className="text-slate-400" /> {stats.avgResponseTime || '—'}
                       </div>
                     </td>
                     <td className="px-8 py-6 text-center">
@@ -707,15 +771,22 @@ const EmployeeProductivity: React.FC = () => {
                     <td className="px-8 py-6">
                       <div className="flex items-center gap-3">
                         <div className="w-20 h-2 bg-slate-100 rounded-full overflow-hidden shadow-inner">
-                          <div className={`h-full rounded-full transition-all duration-1000 ${getCapacityColor(stats.capacity)}`} style={{ width: `${stats.maxCapacity > 0 ? (stats.capacity / stats.maxCapacity) * 100 : 0}%` }} />
+                          <div className={`h-full rounded-full transition-all duration-1000 ${getCapacityColor(stats.capacity)}`} style={{ width: `${stats.maxCapacity > 0 ? Math.min(100, (stats.capacity / stats.maxCapacity) * 100) : 0}%` }} />
                         </div>
                         <span className="text-[10px] font-black text-slate-700">{Math.round(stats.maxCapacity > 0 ? (stats.capacity / stats.maxCapacity) * 100 : 0)}%</span>
                       </div>
                     </td>
                     <td className="px-8 py-6 text-right">
                        <div className="flex justify-end gap-2">
+                          <button
+                            onClick={() => setPasswordModal({ userId, name: user.name, password: '' })}
+                            className="p-2 bg-white border border-slate-200 rounded-lg text-slate-400 hover:text-indigo-600 hover:border-indigo-200 transition-all shadow-sm"
+                            title="Reset Password"
+                          >
+                             <KeyRound size={14} />
+                          </button>
                           <button 
-                            onClick={() => setRebalanceModal({ userId, allocations: 10 })}
+                            onClick={() => setRebalanceModal({ userId, allocations: stats.maxCapacity })}
                             className="p-2 bg-white border border-slate-200 rounded-lg text-slate-400 hover:text-amber-600 hover:border-amber-200 transition-all shadow-sm" 
                             title="Rebalance Load"
                           >
@@ -754,7 +825,7 @@ const EmployeeProductivity: React.FC = () => {
                   <div className="flex items-center gap-6">
                     <div className="relative">
                       <img src={selectedEmployee.avatar || 'https://picsum.photos/seed/user/120'} className="w-24 h-24 rounded-[32px] object-cover shadow-2xl border-4 border-white" />
-                      <div className={`absolute -bottom-1 -right-1 w-6 h-6 rounded-full border-4 border-white ${selectedEmployee.isOnline ? 'bg-emerald-500' : 'bg-slate-300'}`}></div>
+                      <div className={`absolute -bottom-1 -right-1 w-6 h-6 rounded-full border-4 border-white ${selectedEmployee.isLocked ? 'bg-rose-500' : 'bg-emerald-500'}`}></div>
                     </div>
                     <div>
                        <h2 className="text-4xl font-black text-slate-900 tracking-tight leading-none mb-1">{selectedEmployee.name || 'Unnamed'}</h2>
@@ -762,9 +833,6 @@ const EmployeeProductivity: React.FC = () => {
                           <span className="text-[11px] font-black uppercase tracking-[0.2em] text-indigo-600 bg-indigo-50 px-3 py-1 rounded-full border border-indigo-100">
                             {selectedEmployee.role || 'UNASSIGNED'}
                           </span>
-                          <div className="flex items-center gap-1.5 text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                            <Clock size={14} /> Active now
-                          </div>
                     </div>
                   </div>
                   </div>
@@ -776,7 +844,7 @@ const EmployeeProductivity: React.FC = () => {
                <div className="flex bg-white p-2 rounded-[24px] shadow-sm border border-slate-200 w-fit">
                   {[
                     { id: 'queue', label: 'Work Queue', icon: ClipboardList },
-                    { id: 'assign', label: 'Assign & Allocate', icon: UserPlus },
+                    { id: 'assign', label: 'Assign Leads', icon: UserPlus },
                     { id: 'insights', label: 'Performance', icon: BarChart3 },
                   ].map(tab => (
                     <button
@@ -928,40 +996,21 @@ const EmployeeProductivity: React.FC = () => {
             {drawerTab === 'assign' && (
               <div className="flex-1 overflow-y-auto p-10 no-scrollbar pb-40 space-y-12 animate-in slide-in-from-bottom-4 duration-300">
                 <div className="space-y-6">
-                   <h4 className="text-[11px] font-black text-slate-900 uppercase tracking-[0.2em] px-1">1. Context & Task Logic</h4>
-                   <div className="grid grid-cols-2 gap-4">
-                      <div className="space-y-2">
-                         <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Target Project <span className="text-rose-500">*</span></label>
-                         <select className="w-full p-5 bg-slate-50 border border-slate-100 rounded-[28px] text-xs font-black appearance-none focus:ring-8 focus:ring-indigo-500/5">
-                           {projects.map(p => <option key={p._id || p.id}>{p.name}</option>)}
-                         </select>
-                      </div>
-                      <div className="space-y-2">
-                         <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Task Template</label>
-                         <select className="w-full p-5 bg-slate-50 border border-slate-100 rounded-[28px] text-xs font-black appearance-none focus:ring-8 focus:ring-indigo-500/5">
-                            <option>Call Follow-up Chain</option>
-                            <option>Initial Counseling</option>
-                            <option>Document Request</option>
-                         </select>
-                      </div>
-                   </div>
-                </div>
-
-                <div className="space-y-6">
-                   <h4 className="text-[11px] font-black text-slate-900 uppercase tracking-[0.2em] px-1">2. Lead Ingestion Source</h4>
+                   <h4 className="text-[11px] font-black text-slate-900 uppercase tracking-[0.2em] px-1">1. Choose unassigned leads</h4>
                    <div className="grid grid-cols-2 gap-4">
                       {[
-                        { id: LeadSource.WHATSAPP_AI, label: 'AI Hot Queue', icon: Bot, color: 'emerald' },
-                        { id: LeadSource.TELECALLER_SHEET, label: 'Potentials', icon: FileText, color: 'indigo' },
-                        { id: LeadSource.SOCIAL_MEDIA, label: 'Campaign DMs', icon: Smartphone, color: 'pink' },
+                        { id: 'ALL', label: 'All sources', icon: Layers, color: 'indigo' },
+                        { id: LeadSource.WHATSAPP_AI, label: 'WhatsApp AI', icon: Bot, color: 'emerald' },
+                        { id: LeadSource.TELECALLER_SHEET, label: 'Telecaller Sheets', icon: FileText, color: 'indigo' },
+                        { id: LeadSource.SOCIAL_MEDIA, label: 'Social Media', icon: Smartphone, color: 'pink' },
                         { id: LeadSource.FIELD_MARKETING, label: 'Field Leads', icon: MapPin, color: 'amber' },
                       ].map(src => (
-                        <button key={src.id} className="p-6 rounded-[40px] border-2 border-slate-50 hover:border-indigo-600 hover:bg-indigo-50/20 transition-all flex flex-col items-center gap-3 text-center group relative overflow-hidden shadow-sm">
+                        <button key={src.id} onClick={() => setAllocationSource(src.id)} className={`p-6 rounded-[40px] border-2 ${allocationSource === src.id ? 'border-indigo-600 bg-indigo-50/40' : 'border-slate-50'} hover:border-indigo-600 hover:bg-indigo-50/20 transition-all flex flex-col items-center gap-3 text-center group relative overflow-hidden shadow-sm`}>
                            <div className={`p-4 bg-${src.color}-50 text-${src.color}-600 rounded-3xl group-hover:scale-110 transition-transform`}>
                               <src.icon size={28} />
                            </div>
                            <div className="text-[11px] font-black uppercase text-slate-900 tracking-tight">{src.label}</div>
-                           <div className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">{leadSourceCounts[src.id] || 0} available</div>
+                           <div className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">{src.id === 'ALL' ? unassignedLeads.length : leadSourceCounts[src.id] || 0} available</div>
                         </button>
                       ))}
                    </div>
@@ -969,8 +1018,7 @@ const EmployeeProductivity: React.FC = () => {
 
                 <div className="space-y-6">
                    <div className="flex justify-between items-center">
-                      <h4 className="text-[11px] font-black text-slate-900 uppercase tracking-[0.2em] px-1">3. Batch Allocation Quota</h4>
-                      <span className="text-[10px] font-black text-indigo-600 bg-indigo-50 px-3 py-1 rounded-full uppercase">Load-Balanced</span>
+                      <h4 className="text-[11px] font-black text-slate-900 uppercase tracking-[0.2em] px-1">2. How many</h4>
                    </div>
                    <div className="p-8 bg-slate-50 rounded-[48px] border border-slate-100 shadow-inner flex items-center gap-10">
                       <div className="flex-1 space-y-4">
@@ -986,65 +1034,28 @@ const EmployeeProductivity: React.FC = () => {
                    </div>
                 </div>
 
-                <div className="p-10 bg-slate-900 rounded-[56px] text-white relative overflow-hidden group shadow-2xl">
-                   <ShieldAlert className="absolute -right-12 -bottom-12 w-64 h-64 opacity-10 group-hover:scale-110 transition-transform duration-1000" />
-                   <div className="relative z-10 space-y-8">
-                      <div>
-                         <div className="flex items-center gap-2 text-indigo-300 font-black text-[11px] uppercase tracking-[0.2em] mb-4">
-                            <Activity size={16} className="text-rose-500 animate-pulse" /> Capacity Utilization Audit
-                         </div>
-                         <div className="flex items-end gap-3 mb-2">
-                            <div className="text-6xl font-black tracking-tighter">88%</div>
-                            <div className="text-xs font-bold text-slate-400 uppercase pb-2">Projected Load</div>
-                         </div>
-                         <p className="text-xs text-indigo-100/60 font-medium leading-relaxed italic max-w-sm">
-                            Adding {allocationVolume} tasks will push {selectedEmployee.name} to high capacity ({((selectedStats?.capacity || 0) + allocationVolume)/10 * 100}%). System suggests D+2 spacing for follow-up reminders.
-                         </p>
-                      </div>
-                      <div className="space-y-4">
-                         <label className="flex items-center gap-4 cursor-pointer group">
-                            <input type="checkbox" defaultChecked className="w-6 h-6 rounded-lg border-white/20 bg-white/5 text-indigo-600 focus:ring-0 cursor-pointer" />
-                            <div className="flex flex-col">
-                               <span className="text-[11px] font-black uppercase tracking-widest group-hover:text-white transition-colors">Auto-Create Follow-up Chain</span>
-                               <span className="text-[9px] text-slate-400">Completion will spawn the next logical interaction step automatically.</span>
-                            </div>
-                         </label>
-                      </div>
-                   </div>
-                </div>
+                <p className="text-sm text-slate-600">
+                  {allocationCount > 0
+                    ? `${selectedEmployee.name} will get ${allocationCount} of the ${allocatable.length} unassigned lead(s) from this source.`
+                    : 'There are no unassigned leads from this source.'}
+                </p>
               </div>
             )}
 
             {/* TAB 3: PERFORMANCE BREAKDOWN */}
             {drawerTab === 'insights' && (
               <div className="flex-1 overflow-y-auto p-10 no-scrollbar space-y-10 animate-in fade-in duration-300 pb-40">
-                 <div className="p-10 bg-gradient-to-br from-indigo-500 to-violet-600 rounded-[56px] text-white flex flex-col items-center gap-8 text-center shadow-2xl relative overflow-hidden group">
-                    <Sparkles className="absolute top-8 right-8 w-16 h-16 opacity-20 group-hover:rotate-12 transition-transform" />
-                    <div className="w-24 h-24 bg-white/20 backdrop-blur-2xl rounded-full flex items-center justify-center shadow-2xl border-4 border-white/30">
-                       <Award size={48} className="text-indigo-100" />
-                    </div>
-                    <div className="space-y-2">
-                       <h3 className="text-3xl font-black tracking-tight uppercase leading-none">Performance Elite</h3>
-                       <p className="text-indigo-100/80 text-sm font-medium leading-relaxed max-w-sm mx-auto">Currently processing 22% more leads than the squad average this quarter.</p>
-                    </div>
-                    <div className="grid grid-cols-2 gap-4 w-full">
-                       <div className="bg-white/10 rounded-3xl p-5 border border-white/10 backdrop-blur-md">
-                          <div className="text-[10px] font-black text-indigo-200 uppercase mb-1">Quality Score</div>
-                          <div className="text-2xl font-black">9.4/10</div>
-                       </div>
-                       <div className="bg-white/10 rounded-3xl p-5 border border-white/10 backdrop-blur-md">
-                          <div className="text-[10px] font-black text-indigo-200 uppercase mb-1">Rank</div>
-                          <div className="text-2xl font-black">#02 / 12</div>
-                       </div>
-                    </div>
+                 <div className="p-10 bg-gradient-to-br from-indigo-500 to-violet-600 rounded-[56px] text-white text-center shadow-2xl">
+                    <div className="text-5xl font-black">{selectedStats?.completionRate || 0}%</div>
+                    <p className="text-indigo-100 text-sm font-medium mt-2">of assigned tasks completed ({selectedStats?.completedTasks || 0} of {selectedStats?.totalTasks || 0})</p>
                  </div>
 
                  <div className="grid grid-cols-1 gap-4">
                     {[
                       { label: 'Completed Tasks', value: selectedStats?.completedTasks || 0, icon: CheckCircle2, color: 'emerald' },
-                      { label: 'Leads Generated', value: selectedStats?.leadsGenerated || 0, icon: Zap, color: 'indigo' },
-                      { label: 'Qualified Conversions', value: selectedStats?.conversions || 0, icon: Target, color: 'rose' },
-                      { label: 'Avg Call Resolution', value: selectedStats?.avgResponseTime || 'N/A', icon: Phone, color: 'amber' },
+                      { label: 'Leads Assigned', value: selectedStats?.leadsAssigned || 0, icon: Zap, color: 'indigo' },
+                      { label: 'Conversions', value: selectedStats?.conversions || 0, icon: Target, color: 'rose' },
+                      { label: 'Overdue Tasks', value: selectedStats?.overdueTasks || 0, icon: AlertCircle, color: 'amber' },
                     ].map((m, i) => (
                       <div key={i} className="p-8 bg-slate-50 border border-slate-100 rounded-[40px] flex items-center justify-between group hover:bg-white hover:border-indigo-100 hover:shadow-xl transition-all">
                          <div className="flex items-center gap-5">
@@ -1058,28 +1069,44 @@ const EmployeeProductivity: React.FC = () => {
               </div>
             )}
 
-            <div className="absolute bottom-0 inset-x-0 p-10 bg-white/95 backdrop-blur-2xl border-t border-slate-100 flex flex-col gap-3 shadow-[0_-20px_60px_rgba(0,0,0,0.08)] z-30">
-               {drawerTab === 'assign' ? (
-                  <div className="grid grid-cols-4 gap-3">
-                     <button className="col-span-3 py-6 bg-indigo-600 text-white rounded-[32px] text-sm font-black uppercase tracking-[0.2em] hover:bg-indigo-700 shadow-2xl shadow-indigo-100 transition-all flex items-center justify-center gap-3 active:scale-95 group">
-                        <CheckCircle2 size={24} className="group-hover:rotate-12 transition-transform" /> Deploy Batch Injection
-                     </button>
-                     <button className="col-span-1 py-6 bg-slate-900 text-white rounded-[32px] flex items-center justify-center hover:bg-slate-800 transition-all shadow-xl">
-                        <Bell size={24} />
-                     </button>
-                  </div>
-               ) : (
-                  <div className="grid grid-cols-2 gap-3">
-                    <button className="py-6 bg-slate-900 text-white rounded-[32px] text-xs font-black uppercase tracking-[0.2em] hover:bg-slate-800 transition-all flex items-center justify-center gap-3 active:scale-95 group shadow-2xl">
-                       <Mail size={22} className="group-hover:scale-110 transition-transform" /> Notify Staff
-                    </button>
-                    <button className="py-6 bg-white border-2 border-slate-200 text-slate-900 rounded-[32px] text-xs font-black uppercase tracking-[0.2em] hover:bg-slate-50 transition-all flex items-center justify-center gap-3">
-                       <Fingerprint size={22} /> Audit Trail
-                    </button>
-                  </div>
-               )}
-            </div>
+            {drawerTab === 'assign' && (
+              <div className="absolute bottom-0 inset-x-0 p-8 bg-white border-t border-slate-100 rounded-b-[48px] z-30">
+                <button
+                  onClick={handleAllocateLeads}
+                  disabled={allocationCount === 0 || taskActionLoading === selectedUserId}
+                  className="w-full py-4 bg-indigo-600 text-white rounded-2xl text-sm font-black hover:bg-indigo-700 transition-all flex items-center justify-center gap-3 disabled:opacity-50"
+                >
+                  <CheckCircle2 size={20} /> Assign {allocationCount} Lead(s)
+                </button>
+              </div>
+            )}
           </div>
+        </div>
+      )}
+
+      {/* Reset Password Modal */}
+      {passwordModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[110] p-4">
+          <form onSubmit={handleResetPassword} className="bg-white rounded-2xl w-full max-w-sm p-6 space-y-4">
+            <h3 className="text-lg font-black text-slate-900">Reset password for {passwordModal.name}</h3>
+            <label className="block text-xs font-bold text-slate-600">
+              New password (at least 6 characters)
+              <input
+                name="reset-password"
+                type="text"
+                autoComplete="off"
+                required
+                minLength={6}
+                className="w-full mt-1 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm"
+                value={passwordModal.password}
+                onChange={e => setPasswordModal({ ...passwordModal, password: e.target.value })}
+              />
+            </label>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setPasswordModal(null)} className="px-4 py-2 text-sm font-bold text-slate-500">Cancel</button>
+              <button type="submit" className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-bold">Reset Password</button>
+            </div>
+          </form>
         </div>
       )}
 

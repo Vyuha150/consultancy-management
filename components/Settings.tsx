@@ -2,8 +2,6 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Settings, 
-  Plus, 
-  Save,
   User as UserIcon,
   Mail,
   Phone,
@@ -37,10 +35,13 @@ interface SettingsComponentProps {
   onLogout?: () => void;
 }
 
+const EMPTY_PASSWORDS = { current: '', next: '', confirm: '' };
+
 const SettingsComponent: React.FC<SettingsComponentProps> = ({ userId, onLogout }) => {
   const [activeTab, setActiveTab] = useState<'profile' | 'pipeline'>('profile');
-  const [settings, setSettings] = useState(MOCK_SYSTEM_SETTINGS);
+  const [passwords, setPasswords] = useState(EMPTY_PASSWORDS);
   const [isSaving, setIsSaving] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -74,12 +75,32 @@ const SettingsComponent: React.FC<SettingsComponentProps> = ({ userId, onLogout 
     }
   };
 
-  const handleSave = () => {
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (passwords.next !== passwords.confirm) {
+      setMessage({ ok: false, text: 'The new passwords do not match' });
+      return;
+    }
     setIsSaving(true);
-    setTimeout(() => {
+    setMessage(null);
+    try {
+      const response = await fetch('/api/user/password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPassword: passwords.current, newPassword: passwords.next })
+      });
+      const data = await response.json().catch(() => null);
+      if (response.ok) {
+        setPasswords(EMPTY_PASSWORDS);
+        setMessage({ ok: true, text: 'Password changed' });
+      } else {
+        setMessage({ ok: false, text: data?.error || 'Failed to change the password' });
+      }
+    } catch {
+      setMessage({ ok: false, text: 'Failed to change the password' });
+    } finally {
       setIsSaving(false);
-      // Logic for actual saving would go here
-    }, 1000);
+    }
   };
 
   return (
@@ -89,21 +110,10 @@ const SettingsComponent: React.FC<SettingsComponentProps> = ({ userId, onLogout 
         <div>
           <h1 className="text-3xl font-black text-slate-900 tracking-tight flex items-center gap-3">
              <Settings className="text-indigo-600" size={32} />
-             System Configuration
+             Settings
           </h1>
-          <p className="text-slate-500 font-medium">Manage global business logic, data masters, and compliance rules.</p>
+          <p className="text-slate-500 font-medium">Your profile, password and the lead stages.</p>
         </div>
-        <button 
-          onClick={handleSave}
-          disabled={isSaving}
-          className="flex items-center gap-2 px-8 py-3 bg-indigo-600 text-white rounded-[20px] text-xs font-black uppercase tracking-widest hover:bg-indigo-700 shadow-xl shadow-indigo-100 transition-all disabled:opacity-50"
-        >
-          {isSaving ? 'Synchronizing...' : (
-            <>
-              <Save size={18} /> Deploy Changes
-            </>
-          )}
-        </button>
       </div>
 
       <div className="flex-1 flex flex-col md:flex-row gap-8 min-h-0">
@@ -190,15 +200,40 @@ const SettingsComponent: React.FC<SettingsComponentProps> = ({ userId, onLogout 
              </div>
            )}
 
+           {activeTab === 'profile' && (
+             <form onSubmit={handleChangePassword} className="px-10 pb-10 max-w-md space-y-4">
+                <h3 className="text-lg font-black text-slate-900">Change Password</h3>
+                {([['current', 'Current password'], ['next', 'New password (at least 6 characters)'], ['confirm', 'Repeat new password']] as const).map(([key, label]) => (
+                  <label key={key} className="block text-xs font-bold text-slate-600">
+                    {label}
+                    <input
+                      name={key}
+                      type="password"
+                      required
+                      minLength={key === 'current' ? undefined : 6}
+                      autoComplete={key === 'current' ? 'current-password' : 'new-password'}
+                      className="w-full mt-1 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
+                      value={passwords[key]}
+                      onChange={e => setPasswords({ ...passwords, [key]: e.target.value })}
+                    />
+                  </label>
+                ))}
+                {message && <p className={`text-sm font-semibold ${message.ok ? 'text-emerald-600' : 'text-rose-600'}`}>{message.text}</p>}
+                <button type="submit" disabled={isSaving} className="px-6 py-2.5 bg-indigo-600 text-white rounded-lg text-sm font-bold hover:bg-indigo-700 disabled:opacity-60">
+                  {isSaving ? 'Saving...' : 'Change Password'}
+                </button>
+             </form>
+           )}
+
            {activeTab === 'pipeline' && (
              <div className="p-10 space-y-8 animate-in fade-in duration-500">
                 <div className="space-y-2">
                    <h3 className="text-xl font-black text-slate-900">Pipeline Progression</h3>
-                   <p className="text-xs text-slate-500 font-medium">Configure the stages a student lead moves through during the admission cycle.</p>
+                   <p className="text-xs text-slate-500 font-medium">The stages a student lead moves through during the admission cycle.</p>
                 </div>
 
                 <div className="space-y-3">
-                   {settings.pipelineStages.map((stage, idx) => (
+                   {MOCK_SYSTEM_SETTINGS.pipelineStages.map((stage, idx) => (
                      <div key={stage.id} className="p-4 bg-slate-50 rounded-2xl border border-slate-100 flex items-center justify-between group">
                         <div className="flex items-center gap-4">
                            <div className="w-4 h-4 rounded-full" style={{ backgroundColor: stage.color }}></div>

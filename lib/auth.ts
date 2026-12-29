@@ -42,9 +42,10 @@ const cookie = (value: string, maxAge: number) =>
   `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}` +
   (process.env.VERCEL ? '; Secure' : '');
 
-export function startSession(res: NextApiResponse, userId: string) {
+// The password hash is part of the signature, so changing a password ends the user's other sessions
+export function startSession(res: NextApiResponse, userId: string, passwordHash: string) {
   const payload = `${userId}.${Math.floor(Date.now() / 1000) + MAX_AGE}`;
-  res.setHeader('Set-Cookie', cookie(`${payload}.${sign(payload)}`, MAX_AGE));
+  res.setHeader('Set-Cookie', cookie(`${payload}.${sign(payload + passwordHash)}`, MAX_AGE));
 }
 
 export function endSession(res: NextApiResponse) {
@@ -57,14 +58,14 @@ async function readSession(req: NextApiRequest): Promise<SessionUser | null> {
   const [userId, expiry, signature] = (req.cookies[COOKIE] || '').split('.');
   if (!userId || !expiry || !signature || !ObjectId.isValid(userId)) return null;
 
-  const expected = Buffer.from(sign(`${userId}.${expiry}`));
-  const actual = Buffer.from(signature);
-  if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) return null;
-  if (Number(expiry) < Date.now() / 1000) return null;
-
   const db = await getDatabase();
   const user = await db.collection('users').findOne({ _id: new ObjectId(userId) });
   if (!user || isBlocked(user)) return null;
+
+  const expected = Buffer.from(sign(`${userId}.${expiry}${user.password}`));
+  const actual = Buffer.from(signature);
+  if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) return null;
+  if (!(Number(expiry) > Date.now() / 1000)) return null;
   return { id: userId, name: user.name, email: user.email, role: user.role };
 }
 

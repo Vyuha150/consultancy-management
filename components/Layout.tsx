@@ -5,11 +5,10 @@ import {
   Menu, 
   X, 
   ChevronDown,
-  Bell,
-  Search,
   User as UserIcon
 } from 'lucide-react';
-import { SIDEBAR_ITEMS, MOCK_USERS } from '../constants';
+import { SIDEBAR_ITEMS } from '../constants';
+import { GlobalSearch, Notifications } from './HeaderTools';
 import { User, UserRole } from '../types';
 
 interface LayoutProps {
@@ -18,6 +17,7 @@ interface LayoutProps {
   setActiveTab: (tab: string) => void;
   currentUser: User;
   onLogout: () => void;
+  onLeadClick: (lead: any) => void;
 }
 
 const Layout: React.FC<LayoutProps> = ({ 
@@ -25,17 +25,32 @@ const Layout: React.FC<LayoutProps> = ({
   activeTab, 
   setActiveTab, 
   currentUser, 
-  onLogout
+  onLogout,
+  onLeadClick
 }) => {
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false); // phones only; always open on larger screens
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
 
   const filteredSidebarItems = SIDEBAR_ITEMS.filter(item => 
     item.roles.includes(currentUser.role)
   );
 
+  const openTab = (tab: string) => {
+    setActiveTab(tab);
+    setIsSidebarOpen(false);
+  };
+
+  const headerProps = {
+    currentUser,
+    activeTab,
+    canSearchLeads: ['leads', 'referrals'].some(id => filteredSidebarItems.some(item => item.id === id)),
+    onLeadClick,
+    onOpenTasks: () => openTab('tasks')
+  };
+
   return (
     <div className="min-h-screen flex flex-col md:flex-row overflow-hidden bg-slate-50">
+      {isSidebarOpen && <div className="fixed inset-0 bg-black/40 z-40 md:hidden" onClick={() => setIsSidebarOpen(false)} />}
       {/* Sidebar */}
       <aside className={`
         fixed inset-y-0 left-0 z-50 w-64 bg-white border-r border-slate-200 transform transition-transform duration-300 ease-in-out
@@ -56,7 +71,7 @@ const Layout: React.FC<LayoutProps> = ({
             {filteredSidebarItems.map((item) => (
               <button
                 key={item.id}
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => openTab(item.id)}
                 className={`
                   w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors
                   ${activeTab === item.id 
@@ -65,7 +80,7 @@ const Layout: React.FC<LayoutProps> = ({
                 `}
               >
                 {item.icon}
-                {item.label}
+                {item.id === 'leads' && currentUser.role === UserRole.TELECALLER ? 'My Leads' : item.label}
               </button>
             ))}
           </nav>
@@ -93,21 +108,11 @@ const Layout: React.FC<LayoutProps> = ({
             >
               <Menu size={24} />
             </button>
-            <div className="hidden md:flex items-center bg-slate-100 px-3 py-1.5 rounded-lg w-64 focus-within:ring-2 focus-within:ring-indigo-500 transition-all">
-              <Search size={18} className="text-slate-400" />
-              <input 
-                type="text" 
-                placeholder="Search leads, tasks..." 
-                className="bg-transparent border-none outline-none text-sm ml-2 w-full"
-              />
-            </div>
+            <GlobalSearch {...headerProps} />
           </div>
 
           <div className="flex items-center gap-4">
-            <button className="relative p-2 text-slate-600 hover:bg-slate-100 rounded-full transition-colors">
-              <Bell size={20} />
-              <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full border-2 border-white"></span>
-            </button>
+            <Notifications {...headerProps} />
             
             <div className="relative">
               <button 

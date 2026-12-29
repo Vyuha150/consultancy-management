@@ -40,7 +40,7 @@ export default async function handler(
       return res.status(403).json({ error: 'This account is locked. Please contact your administrator.' });
     }
 
-    startSession(res, user._id.toString());
+    startSession(res, user._id.toString(), user.password);
 
     // Return user data (without password)
     res.status(200).json({

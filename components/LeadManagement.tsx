@@ -23,7 +23,7 @@ import {
   Edit2,
   FileText
 } from 'lucide-react';
-import { MOCK_USERS } from '../constants';
+import { copyText } from '../lib/clipboard';
 import { UserRole } from '../types';
 
 interface Lead {
@@ -46,14 +46,17 @@ interface Lead {
 }
 
 interface LeadManagementProps {
-  onLeadClick?: (lead: Lead) => void;
+  onLeadClick: (lead: Lead) => void;
+  refreshKey: number;
   currentUserRole: UserRole;
   currentUserId: string;
 }
 
+const STAGES = ['NEW', 'CONTACTED', 'QUALIFIED', 'COUNSELING', 'APPLIED', 'OFFER', 'CONVERTED', 'LOST'];
+
 type DocKey = 'marksheet' | 'certificate' | 'transcript' | 'consolidated' | 'resume' | 'sop' | 'passport';
 
-const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUserRole, currentUserId }) => {
+const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, refreshKey, currentUserRole, currentUserId }) => {
   const [view, setView] = useState<'table' | 'kanban' | 'calendar'>('table');
   const [searchTerm, setSearchTerm] = useState('');
   const [showFilters, setShowFilters] = useState(false);
@@ -62,8 +65,8 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
   const [users, setUsers] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
-  const [showLeadModal, setShowLeadModal] = useState(false);
+  const [calendarStart, setCalendarStart] = useState(() => new Date());
+  const [bulkSaving, setBulkSaving] = useState(false);
   const [showAssignModal, setShowAssignModal] = useState(false);
   const [assignmentTargetIds, setAssignmentTargetIds] = useState<string[]>([]);
   const [assignmentUserId, setAssignmentUserId] = useState('');
@@ -112,7 +115,7 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
   // Fetch leads from database
   useEffect(() => {
     fetchLeads();
-  }, [filters]);
+  }, [filters, refreshKey]);
 
   useEffect(() => {
     fetchUsers();
@@ -212,10 +215,54 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
     }
   };
 
-  const openLeadDetails = (lead: Lead) => {
-    setSelectedLead(lead);
-    setShowLeadModal(true);
+  const openLeadDetails = onLeadClick;
+
+  // Run one request per selected lead, then reload the list
+  const runOnSelected = async (action: string, init: RequestInit) => {
+    setBulkSaving(true);
+    try {
+      const results = await Promise.all(selectedLeads.map(id =>
+        fetch(`/api/leads/${id}`, { headers: { 'Content-Type': 'application/json' }, ...init }).then(r => r.ok, () => false)
+      ));
+      const failed = results.filter(ok => !ok).length;
+      if (failed > 0) alert(`${failed} of ${results.length} leads could not be ${action}`);
+      setSelectedLeads([]);
+      fetchLeads();
+    } finally {
+      setBulkSaving(false);
+    }
   };
+
+  const handleBulkStage = (pipeline: string) =>
+    runOnSelected('updated', { method: 'PATCH', body: JSON.stringify({ pipeline }) });
+
+  const handleBulkDelete = () => {
+    if (confirm(`Delete ${selectedLeads.length} selected lead(s)? This cannot be undone.`)) {
+      runOnSelected('deleted', { method: 'DELETE' });
+    }
+  };
+
+  // Local calendar day as YYYY-MM-DD, the same form follow-up dates are stored in
+  const dayKey = (date: Date) =>
+    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  const followUpDay = (lead: Lead) => String(lead.followUpDate || '').slice(0, 10);
+  const calendarDays = Array.from({ length: 7 }, (_, i) =>
+    new Date(calendarStart.getFullYear(), calendarStart.getMonth(), calendarStart.getDate() + i)
+  );
+  const moveCalendar = (days: number) =>
+    setCalendarStart(d => new Date(d.getFullYear(), d.getMonth(), d.getDate() + days));
+  const calendarSections = [
+    {
+      key: 'overdue',
+      label: 'Overdue',
+      leads: filteredLeads.filter(l => followUpDay(l) && followUpDay(l) < dayKey(new Date()) && !['CONVERTED', 'LOST'].includes(l.pipeline))
+    },
+    ...calendarDays.map(day => ({
+      key: dayKey(day),
+      label: day.toLocaleDateString('en-US', { day: 'numeric', month: 'short', weekday: 'short' }),
+      leads: filteredLeads.filter(l => followUpDay(l) === dayKey(day))
+    }))
+  ].filter(section => section.key !== 'overdue' || section.leads.length > 0);
 
   const openAssignModal = (leadIds: string[]) => {
     setAssignmentTargetIds(leadIds);
@@ -244,8 +291,8 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
         setSelectedLeads([]);
         setShowAssignModal(false);
       } else {
-        const errorText = await response.text();
-        alert(errorText || 'Failed to assign leads');
+        const data = await response.json().catch(() => null);
+        alert(data?.error || 'Failed to assign leads');
       }
     } catch (err) {
       console.error('Assign leads error:', err);
@@ -345,8 +392,7 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
   };
 
   const handleCopyPhone = (phone: string) => {
-    navigator.clipboard.writeText(phone);
-    alert('Phone number copied to clipboard');
+    copyText(phone, 'Phone number copied');
     setOpenDropdown(null);
   };
 
@@ -422,6 +468,7 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
       case 'APPLIED': return 'bg-amber-100 text-amber-700';
       case 'OFFER': return 'bg-violet-100 text-violet-700';
       case 'CONVERTED': return 'bg-emerald-100 text-emerald-700';
+      case 'LOST': return 'bg-rose-100 text-rose-700';
       default: return 'bg-slate-100 text-slate-700';
     }
   };
@@ -435,6 +482,7 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
 
   const isAdmin = currentUserRole === UserRole.ADMIN || currentUserRole === UserRole.SUPER_ADMIN;
   const isCounselor = currentUserRole === UserRole.COUNSELOR;
+  const isTelecaller = currentUserRole === UserRole.TELECALLER;
 
   const handleProfileUpload = async () => {
     setProfileError(null);
@@ -488,8 +536,8 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
       });
 
       if (!response.ok) {
-        const msg = await response.text();
-        throw new Error(msg || 'Upload failed');
+        const data = await response.json().catch(() => null);
+        throw new Error(data?.error || (response.status === 413 ? 'These files are too large. Please upload smaller files.' : 'Upload failed'));
       }
 
       setProfileSuccess('Profile uploaded successfully.');
@@ -581,8 +629,8 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
       {/* Header Actions */}
       <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
         <div>
-          <h1 className="text-2xl font-black text-slate-900">Lead Pipeline</h1>
-          <p className="text-sm text-slate-500">All leads from database. Manage, track, and convert prospects.</p>
+          <h1 className="text-2xl font-black text-slate-900">{isTelecaller ? 'My Leads' : 'Lead Pipeline'}</h1>
+          <p className="text-sm text-slate-500">{isTelecaller ? 'Leads assigned to you. Open one to update its stage, notes and follow-up.' : 'Manage, track, and convert prospects.'}</p>
         </div>
         
         <div className="flex items-center gap-2 bg-white p-1 rounded-xl shadow-sm border border-slate-100">
@@ -922,6 +970,7 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
                 <option value="APPLIED">Applied</option>
                 <option value="OFFER">Offer</option>
                 <option value="CONVERTED">Converted</option>
+                  <option value="LOST">Lost</option>
               </select>
             </div>
             <div className="space-y-1">
@@ -975,12 +1024,12 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-100 sticky top-0 z-10">
                     <th className="px-6 py-4 w-12">
-                      <input 
+                      {isAdmin && <input 
                         type="checkbox" 
                         checked={selectedLeads.length === filteredLeads.length && filteredLeads.length > 0}
                         onChange={selectAll}
                         className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                      />
+                      />}
                     </th>
                     <th className="px-6 py-4 text-xs font-bold text-slate-400 uppercase tracking-widest">Student</th>
                     <th className="px-6 py-4 text-xs font-bold text-slate-400 uppercase tracking-widest">Pipeline</th>
@@ -1001,12 +1050,12 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
                       onClick={() => openLeadDetails(lead)}
                     >
                       <td className="px-6 py-4" onClick={(e) => e.stopPropagation()}>
-                        <input 
+                        {isAdmin && <input 
                           type="checkbox" 
                           checked={leadId ? selectedLeads.includes(leadId) : false}
                           onChange={() => leadId && toggleLeadSelection(leadId)}
                           className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                        />
+                        />}
                       </td>
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-3">
@@ -1155,6 +1204,12 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
                                       >
                                         → Offer
                                       </button>
+                                      <button
+                                        onClick={() => handleUpdateLeadStatus(leadId, 'LOST')}
+                                        className="w-full px-2 py-1.5 text-left text-xs font-semibold text-slate-600 hover:bg-violet-50 transition-colors rounded"
+                                      >
+                                        → Lost
+                                      </button>
                                     </div>
                                     <div className="border-t border-slate-100 my-1"></div>
                                     <button
@@ -1201,8 +1256,8 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
         
         {!loading && !error && view === 'kanban' && (
           <div className="flex gap-4 overflow-x-auto pb-4 h-full scrollbar-hide">
-            {['NEW', 'CONTACTED', 'QUALIFIED', 'COUNSELING', 'APPLIED', 'OFFER', 'CONVERTED'].map((stage) => {
-              const leadsInStage = leads.filter(l => l.pipeline === stage && 
+            {STAGES.map((stage) => {
+              const leadsInStage = filteredLeads.filter(l => l.pipeline === stage && 
                 (!filters.source || l.source === filters.source) &&
                 (!filters.pipeline || l.pipeline === filters.pipeline) &&
                 (!filters.status || l.status === filters.status));
@@ -1213,9 +1268,6 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
                       <span className="text-xs font-black text-slate-900 uppercase tracking-widest">{stage}</span>
                       <span className="text-[10px] font-bold bg-slate-200 text-slate-600 px-2 py-0.5 rounded-full">{leadsInStage.length}</span>
                     </div>
-                    <button className="p-1 text-slate-400 hover:text-slate-600">
-                      <MoreHorizontal size={16} />
-                    </button>
                   </div>
                   
                   <div className="flex-1 bg-slate-50/50 rounded-2xl border border-dashed border-slate-200 p-2 space-y-3 overflow-y-auto">
@@ -1251,22 +1303,21 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
             <div className="flex items-center justify-between mb-6">
               <h3 className="font-black text-slate-900 uppercase tracking-widest">Follow-up Schedule</h3>
               <div className="flex items-center gap-4 text-xs font-bold">
-                <span className="text-slate-400">May 2024</span>
+                <span className="text-slate-400">{calendarDays[0].toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</span>
                 <div className="flex border rounded-lg overflow-hidden">
-                  <button className="px-3 py-1 bg-slate-50 hover:bg-slate-100">&lt;</button>
-                  <button className="px-3 py-1 bg-white hover:bg-slate-50 border-x">Today</button>
-                  <button className="px-3 py-1 bg-slate-50 hover:bg-slate-100">&gt;</button>
+                  <button title="Previous week" onClick={() => moveCalendar(-7)} className="px-3 py-1 bg-slate-50 hover:bg-slate-100">&lt;</button>
+                  <button onClick={() => setCalendarStart(new Date())} className="px-3 py-1 bg-white hover:bg-slate-50 border-x">Today</button>
+                  <button title="Next week" onClick={() => moveCalendar(7)} className="px-3 py-1 bg-slate-50 hover:bg-slate-100">&gt;</button>
                 </div>
               </div>
             </div>
             
             <div className="flex-1 space-y-6 overflow-y-auto pr-2">
-              {['2024-05-18', '2024-05-20', '2024-05-21', '2024-05-22'].map(date => {
-                const leadsForDate = filteredLeads.filter(l => l.followUpDate === date);
+              {calendarSections.map(({ key, label, leads: leadsForDate }) => {
                 return (
-                  <div key={date} className="space-y-3">
+                  <div key={key} className="space-y-3">
                     <div className="flex items-center gap-3">
-                      <div className="text-xs font-black text-slate-900">{new Date(date).toLocaleDateString('en-US', { day: 'numeric', month: 'short', weekday: 'short' })}</div>
+                      <div className={`text-xs font-black ${key === 'overdue' ? 'text-rose-600' : 'text-slate-900'}`}>{label}</div>
                       <div className="flex-1 h-px bg-slate-100"></div>
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -1288,7 +1339,7 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
                           </div>
                         </div>
                       ))}
-                      {leadsForDate.length === 0 && <div className="text-[10px] font-bold text-slate-300 italic">No tasks scheduled</div>}
+                      {leadsForDate.length === 0 && <div className="text-[10px] font-bold text-slate-300 italic">No follow-ups</div>}
                     </div>
                   </div>
                 );
@@ -1299,7 +1350,7 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
       </div>
 
       {/* Bulk Action Bar */}
-      {selectedLeads.length > 0 && (
+      {isAdmin && selectedLeads.length > 0 && (
         <div className="fixed bottom-8 left-1/2 -translate-x-1/2 bg-slate-900 text-white px-6 py-3 rounded-2xl shadow-2xl flex items-center gap-6 z-50 animate-in slide-in-from-bottom-8">
           <div className="flex items-center gap-2 pr-6 border-r border-slate-700">
             <span className="w-6 h-6 rounded-full bg-indigo-500 flex items-center justify-center text-[10px] font-black">{selectedLeads.length}</span>
@@ -1313,10 +1364,17 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
             >
               <UserPlus size={14} /> Assign
             </button>
-            <button className="flex items-center gap-2 hover:text-indigo-400 transition-colors text-xs font-bold uppercase tracking-widest">
-              <CheckCircle size={14} /> Stage
-            </button>
-            <button className="flex items-center gap-2 hover:text-rose-400 transition-colors text-xs font-bold uppercase tracking-widest">
+            <select
+              aria-label="Change stage"
+              value=""
+              disabled={bulkSaving}
+              onChange={e => e.target.value && handleBulkStage(e.target.value)}
+              className="bg-slate-800 text-white rounded-lg px-2 py-1 text-xs font-bold uppercase"
+            >
+              <option value="">Change stage</option>
+              {STAGES.map(stage => <option key={stage} value={stage}>{stage}</option>)}
+            </select>
+            <button onClick={handleBulkDelete} disabled={bulkSaving} className="flex items-center gap-2 hover:text-rose-400 transition-colors text-xs font-bold uppercase tracking-widest">
               <Trash2 size={14} /> Delete
             </button>
             <div className="w-px h-4 bg-slate-700"></div>
@@ -1326,59 +1384,6 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, currentUse
             >
               <X size={16} />
             </button>
-          </div>
-        </div>
-      )}
-
-      {/* Lead Details Modal */}
-      {showLeadModal && selectedLead && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white rounded-2xl max-w-3xl w-full overflow-hidden">
-            <div className="p-6 border-b border-slate-100 flex items-center justify-between">
-              <div>
-                <h3 className="text-xl font-black text-slate-900">{selectedLead.name || 'Lead Details'}</h3>
-                <p className="text-xs text-slate-400 font-bold uppercase">Source: {selectedLead.source?.replace(/_/g, ' ') || 'Unknown'}</p>
-              </div>
-              <button onClick={() => setShowLeadModal(false)} className="text-slate-400 hover:text-slate-600">
-                <X size={20} />
-              </button>
-            </div>
-            <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="space-y-3">
-                <div className="text-[10px] font-bold text-slate-400 uppercase">Contact</div>
-                <div className="text-sm font-semibold text-slate-900">{selectedLead.email || 'No email'}</div>
-                <div className="text-sm font-semibold text-slate-900">{selectedLead.phone || 'No phone'}</div>
-                <div className="text-[10px] font-bold text-slate-400 uppercase pt-2">Pipeline</div>
-                <div className="text-sm font-semibold text-slate-900">{selectedLead.pipeline || 'UNKNOWN'}</div>
-                <div className="text-[10px] font-bold text-slate-400 uppercase pt-2">Status</div>
-                <div className="text-sm font-semibold text-slate-900">{selectedLead.status || 'ACTIVE'}</div>
-              </div>
-              <div className="space-y-3">
-                <div className="text-[10px] font-bold text-slate-400 uppercase">Created</div>
-                <div className="text-sm font-semibold text-slate-900">{selectedLead.createdAt ? new Date(selectedLead.createdAt).toLocaleString() : 'N/A'}</div>
-                <div className="text-[10px] font-bold text-slate-400 uppercase pt-2">Last Updated</div>
-                <div className="text-sm font-semibold text-slate-900">{selectedLead.updatedAt ? new Date(selectedLead.updatedAt).toLocaleString() : 'N/A'}</div>
-                <div className="text-[10px] font-bold text-slate-400 uppercase pt-2">Follow-up</div>
-                <div className="text-sm font-semibold text-slate-900">{selectedLead.followUpDate ? new Date(selectedLead.followUpDate).toLocaleDateString() : 'Not set'}</div>
-                <div className="text-[10px] font-bold text-slate-400 uppercase pt-2">Assigned To</div>
-                <div className="text-sm font-semibold text-slate-900">
-                  {users.find(u => (u._id || u.id) === selectedLead.assignedTo)?.name || 'Unassigned'}
-                </div>
-              </div>
-            </div>
-            <div className="p-6 bg-slate-50 border-t border-slate-100 flex justify-end">
-              {isAdmin && (selectedLead._id || selectedLead.id) && (
-                <button
-                  onClick={() => {
-                    const leadId = selectedLead._id || selectedLead.id;
-                    if (leadId) openAssignModal([leadId]);
-                  }}
-                  className="px-4 py-2 bg-indigo-600 text-white rounded-xl text-sm font-bold hover:bg-indigo-700"
-                >
-                  Assign Lead
-                </button>
-              )}
-            </div>
           </div>
         </div>
       )}

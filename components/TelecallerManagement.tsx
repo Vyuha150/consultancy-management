@@ -540,9 +540,6 @@ const TelecallerManagement: React.FC<TelecallerManagementProps> = ({ currentUser
                   <div className="p-3 bg-indigo-50 text-indigo-600 rounded-2xl group-hover:bg-indigo-600 group-hover:text-white transition-all">
                     <FileSpreadsheet size={24} />
                   </div>
-                  <button className="p-2 text-slate-300 hover:text-slate-600">
-                    <MoreVertical size={18} />
-                  </button>
                 </div>
                 
                 <h3 className="text-lg font-black text-slate-900 mb-2 leading-tight group-hover:text-indigo-600 transition-colors">{sheet.name}</h3>

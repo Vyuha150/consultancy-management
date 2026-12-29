@@ -62,6 +62,7 @@ const AIAgentConsole: React.FC = () => {
   const [linkedinLogs, setLinkedinLogs] = useState<any[]>([]);
   const [leadsLogs, setLeadsLogs] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
+  const [connectionError, setConnectionError] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
   const [botStatuses, setBotStatuses] = useState<Record<string, BotStatus>>({});
@@ -115,6 +116,7 @@ const AIAgentConsole: React.FC = () => {
           'Content-Type': 'application/json'
         }
       });
+      setConnectionError(leadsRes.status >= 500);
       if (leadsRes.ok) {
         const leadsData = await leadsRes.json();
         if (leadsData.data?.leads) {
@@ -268,6 +270,9 @@ const AIAgentConsole: React.FC = () => {
 
       if (response.ok) {
         await fetchBotStatuses();
+      } else {
+        const data = await response.json().catch(() => null);
+        alert(data?.error || 'The bot server did not accept the request');
       }
     } catch (error) {
       console.error(`Failed to start ${botType} bot:`, error);
@@ -291,6 +296,9 @@ const AIAgentConsole: React.FC = () => {
 
       if (response.ok) {
         await fetchBotStatuses();
+      } else {
+        const data = await response.json().catch(() => null);
+        alert(data?.error || 'The bot server did not accept the request');
       }
     } catch (error) {
       console.error(`Failed to stop ${botType} bot:`, error);
@@ -316,9 +324,9 @@ const AIAgentConsole: React.FC = () => {
   };
 
   const filteredLeads = leads.filter(lead =>
-    lead.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    lead.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    lead.phone.includes(searchQuery)
+    (lead.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+    (lead.email || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+    (lead.phone || '').includes(searchQuery)
   );
 
   const getPipelineColor = (pipeline: string) => {
@@ -363,7 +371,8 @@ const AIAgentConsole: React.FC = () => {
             />
             <button
               onClick={setSession}
-              className="px-6 py-3 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition-all"
+              disabled={!sessionIdInput.trim()}
+              className="px-6 py-3 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition-all disabled:opacity-50"
             >
               Connect
             </button>
@@ -393,6 +402,12 @@ const AIAgentConsole: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {connectionError && (
+            <div className="flex items-center gap-2 p-4 bg-rose-50 text-rose-700 rounded-xl text-sm font-semibold">
+              <AlertCircle size={18} /> The bot server is not responding, so bot status and data are not available right now.
+            </div>
+          )}
 
           {/* Tabs */}
           <div className="flex bg-white p-1 rounded-xl shadow-sm border border-slate-100">

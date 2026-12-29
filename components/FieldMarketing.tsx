@@ -22,6 +22,7 @@ import {
   AlertCircle,
   X
 } from 'lucide-react';
+import { copyText } from '../lib/clipboard';
 import { LeadSource, InterestLevel, UserRole } from '../types';
 
 interface FieldMarketingProps {
@@ -242,11 +243,25 @@ const FieldMarketing: React.FC<FieldMarketingProps> = ({ currentUserRole }) => {
 
       if (response.ok) {
         setLeads(leads.filter(l => (l._id || l.id) !== leadId));
+      } else {
+        alert('Failed to delete lead');
       }
     } catch (error) {
       console.error('Failed to delete lead:', error);
       alert('Failed to delete lead');
     }
+  };
+
+  const formLink = (form: SeminarForm) => `${window.location.origin}/form/${form._id || form.id}`;
+
+  const handleToggleForm = async (form: SeminarForm) => {
+    const response = await fetch(`/api/field-marketing/forms?id=${form._id || form.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ isActive: !form.isActive })
+    }).catch(() => null);
+    if (response?.ok) fetchForms();
+    else alert('Failed to update the form');
   };
 
   const filteredLeads = leads.filter(lead =>
@@ -640,11 +655,18 @@ const FieldMarketing: React.FC<FieldMarketingProps> = ({ currentUserRole }) => {
                   </div>
                 </div>
                 <div className="flex gap-2">
-                  <button className="flex-1 px-3 py-2 bg-indigo-50 text-indigo-600 rounded-lg hover:bg-indigo-100 transition-colors font-medium text-sm flex items-center justify-center gap-1">
-                    <Eye size={14} /> View
-                  </button>
-                  <button className="flex-1 px-3 py-2 bg-slate-100 text-slate-600 rounded-lg hover:bg-slate-200 transition-colors font-medium text-sm flex items-center justify-center gap-1">
-                    <Copy size={14} /> Share
+                  {form.isActive && (
+                    <>
+                      <button onClick={() => window.open(formLink(form), '_blank')} className="flex-1 px-3 py-2 bg-indigo-50 text-indigo-600 rounded-lg hover:bg-indigo-100 transition-colors font-medium text-sm flex items-center justify-center gap-1">
+                        <Eye size={14} /> View
+                      </button>
+                      <button onClick={() => copyText(formLink(form), 'Form link copied. You can now share it.')} className="flex-1 px-3 py-2 bg-slate-100 text-slate-600 rounded-lg hover:bg-slate-200 transition-colors font-medium text-sm flex items-center justify-center gap-1">
+                        <Copy size={14} /> Share
+                      </button>
+                    </>
+                  )}
+                  <button onClick={() => handleToggleForm(form)} className="flex-1 px-3 py-2 border border-slate-200 text-slate-600 rounded-lg hover:bg-slate-50 transition-colors font-medium text-sm">
+                    {form.isActive ? 'Close' : 'Reopen'}
                   </button>
                 </div>
               </div>

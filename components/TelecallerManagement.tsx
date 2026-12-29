@@ -238,8 +238,8 @@ const TelecallerManagement: React.FC<TelecallerManagementProps> = ({ currentUser
       });
 
       if (!uploadRes.ok) {
-        const msg = await uploadRes.text();
-        throw new Error(msg || 'Upload failed');
+        const data = await uploadRes.json().catch(() => null);
+        throw new Error(data?.error || (uploadRes.status === 413 ? 'This file is too large. Please split it into sheets under 4 MB.' : 'Upload failed'));
       }
 
       const uploadData = await uploadRes.json();

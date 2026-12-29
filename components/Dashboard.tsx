@@ -182,8 +182,8 @@ const Dashboard: React.FC<DashboardProps> = ({ onViewStaff }) => {
       });
 
       if (!uploadRes.ok) {
-        const err = await uploadRes.json().catch(() => ({ error: 'Upload failed' }));
-        throw new Error(err.error || 'Upload failed');
+        const err = await uploadRes.json().catch(() => null);
+        throw new Error(err?.error || (uploadRes.status === 413 ? 'This file is too large. Please split it into sheets under 4 MB.' : 'Upload failed'));
       }
 
       const uploadData = await uploadRes.json();

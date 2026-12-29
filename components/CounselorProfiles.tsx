@@ -9,6 +9,7 @@ import {
   Trash2,
   CheckCircle2
 } from 'lucide-react';
+import { downloadFile } from '../lib/fileTransfer';
 
 interface CounselorDoc {
   id: string;
@@ -16,6 +17,7 @@ interface CounselorDoc {
   fileName: string;
   mimeType: string;
   size: number;
+  chunks: number;
   uploadedAt: string;
 }
 
@@ -363,12 +365,13 @@ const CounselorProfiles: React.FC = () => {
                         <div className="text-[10px] text-slate-500">{doc.fileName}</div>
                       </div>
                       <div className="flex items-center gap-2">
-                        <a
-                          href={`/api/counselor-profile/doc/${doc.id}`}
+                        <button
+                          title="Download"
+                          onClick={() => downloadFile(doc).catch(error => alert(error.message))}
                           className="flex items-center gap-1 text-xs font-bold text-indigo-600 hover:text-indigo-700"
                         >
                           <Download size={14} />
-                        </a>
+                        </button>
                         <button
                           onClick={() => handleDeleteDoc(doc.id)}
                           disabled={actionLoading}

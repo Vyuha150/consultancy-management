@@ -1,55 +1,18 @@
 /**
- * Counselor Profile Upload API
- * POST /api/counselor-profile - Upload counselor documents and verified details
+ * Counselor Profile API
+ * GET /api/counselor-profile - Student profiles with their document lists
+ * POST /api/counselor-profile - Create or edit a profile, using documents already sent to /upload
+ * PATCH /api/counselor-profile - Verify a profile or delete one document
+ * DELETE /api/counselor-profile?profileId= - Delete a profile and its documents
  */
 
-import type { NextApiRequest, NextApiResponse } from 'next';
-import { IncomingForm, File as FormidableFile } from 'formidable';
-import fs from 'fs';
-import os from 'os';
-import path from 'path';
 import { ObjectId } from 'mongodb';
 import { getDatabase } from '../../../lib/mongodb';
 import { withAuth } from '../../../lib/auth';
-
-export const config = {
-  api: {
-    bodyParser: false,
-  },
-};
-
-const ensureUploadDir = (dirPath: string) => {
-  if (!fs.existsSync(dirPath)) {
-    fs.mkdirSync(dirPath, { recursive: true });
-  }
-};
-
-const toSingleFile = (file: FormidableFile | FormidableFile[] | undefined) => {
-  if (!file) return null;
-  return Array.isArray(file) ? file[0] : file;
-};
-
-const toFileArray = (file: FormidableFile | FormidableFile[] | undefined) => {
-  if (!file) return [] as FormidableFile[];
-  return Array.isArray(file) ? file : [file];
-};
+import { CHUNK_COLLECTION, DOC_COLLECTIONS, getPreferredCollection, removeDocs } from '../../../lib/documents';
 
 const PROFILE_COLLECTIONS = ['counselorProfiles', 'counsellorProfiles', 'councellorProfiles'];
-const DOC_COLLECTIONS = ['counselorDocuments', 'counsellorDocuments', 'councellorDocuments'];
-
-const getPreferredCollection = async (db: any, names: string[]) => {
-  for (const name of names) {
-    const count = await db.collection(name).countDocuments();
-    if (count > 0) return name;
-  }
-  return names[0];
-};
-
-const readJson = async (req: NextApiRequest) => {
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(chunk as Buffer);
-  return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
-};
+const REQUIRED_DOCS = ['MARKSHEET', 'CERTIFICATE', 'TRANSCRIPT', 'CONSOLIDATED', 'RESUME', 'SOP', 'PASSPORT', 'LOR'];
 
 const isId = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{24}$/i.test(value);
 
@@ -103,6 +66,7 @@ export default withAuth(async (req, res, user) => {
             fileName: doc.fileName,
             mimeType: doc.mimeType,
             size: doc.size,
+            chunks: doc.chunks || 1,
             uploadedAt: doc.uploadedAt,
           }))
         };
@@ -113,8 +77,7 @@ export default withAuth(async (req, res, user) => {
 
     if (req.method === 'PATCH') {
       try {
-        // Body parsing is off for this route because of the file uploads
-        const { profileId, status, action, docId } = await readJson(req).catch(() => ({} as any));
+        const { profileId, status, action, docId } = req.body || {};
 
         if (!isId(profileId)) {
           return res.status(400).json({ error: 'Missing or invalid profileId' });
@@ -142,8 +105,7 @@ export default withAuth(async (req, res, user) => {
 
         if (action === 'deleteDoc' && isId(docId)) {
           const filter = await docsFilter(db, profileCollection, profile);
-          const result = await db.collection(docCollection).deleteOne({ _id: new ObjectId(docId), ...filter });
-          if (result.deletedCount === 0) {
+          if (await removeDocs(db, docCollection, { _id: new ObjectId(docId), ...filter }) === 0) {
             return res.status(404).json({ error: 'Document not found' });
           }
           return res.status(200).json({ success: true, message: 'Document deleted' });
@@ -176,7 +138,7 @@ export default withAuth(async (req, res, user) => {
           return res.status(404).json({ error: 'Profile not found' });
         }
 
-        await db.collection(docCollection).deleteMany(await docsFilter(db, profileCollection, profile));
+        await removeDocs(db, docCollection, await docsFilter(db, profileCollection, profile));
         await db.collection(profileCollection).deleteOne({ _id: profile._id });
 
         return res.status(200).json({ success: true, message: 'Profile and all documents deleted' });
@@ -190,129 +152,99 @@ export default withAuth(async (req, res, user) => {
       return res.status(405).json({ error: 'Method not allowed' });
     }
 
-    const uploadDir = path.join(os.tmpdir(), 'counselor-uploads');
-    ensureUploadDir(uploadDir);
+    const body = req.body || {};
+    const [fullName, mobile, email, aadhar] = ['fullName', 'mobile', 'email', 'aadhar'].map(key => String(body[key] || '').trim());
+    const files: any[] = Array.isArray(body.files) ? body.files : [];
 
-    const form = new IncomingForm({
-      uploadDir,
-      keepExtensions: true,
-      multiples: true,
-    });
+    if (!fullName || !mobile || !email || !aadhar) {
+      return res.status(400).json({ error: 'Missing required personal details' });
+    }
+    if (files.length > 30 || files.some(file => !isId(file?.docId) || !REQUIRED_DOCS.includes(file.docType))) {
+      return res.status(400).json({ error: 'Invalid document list' });
+    }
+    // An edit may leave documents out to keep the ones already uploaded
+    if (!body.profileId && REQUIRED_DOCS.some(docType => !files.some(file => file.docType === docType))) {
+      return res.status(400).json({ error: 'Missing required documents or LOR files' });
+    }
 
-    return new Promise((resolve) => {
-      form.parse(req, async (err, fields, files) => {
-        if (err) {
-          return resolve(res.status(400).json({ error: 'Failed to parse upload' }));
-        }
+    const db = await getDatabase();
+    const profileCollection = await getPreferredCollection(db, PROFILE_COLLECTIONS);
+    const docCollection = await getPreferredCollection(db, DOC_COLLECTIONS);
 
-        const fullName = String(fields.fullName || '').trim();
-        const mobile = String(fields.mobile || '').trim();
-        const email = String(fields.email || '').trim();
-        const aadhar = String(fields.aadhar || '').trim();
-        const counselorId = user.id;
-        const editingId = String(fields.profileId || '').trim();
+    const existing = body.profileId
+      ? await db.collection(profileCollection).findOne({ _id: new ObjectId(body.profileId as string), ...ownOnly })
+      : null;
+    if (body.profileId && !existing) {
+      return res.status(404).json({ error: 'Profile not found' });
+    }
 
-        if (!fullName || !mobile || !email || !aadhar) {
-          return resolve(res.status(400).json({ error: 'Missing required personal details' }));
-        }
-
-        const requiredFiles = [
-          { key: 'marksheet', label: 'Marksheet', docType: 'MARKSHEET' },
-          { key: 'certificate', label: 'Certificate', docType: 'CERTIFICATE' },
-          { key: 'transcript', label: 'Transcript', docType: 'TRANSCRIPT' },
-          { key: 'consolidated', label: 'Consolidated', docType: 'CONSOLIDATED' },
-          { key: 'resume', label: 'Resume', docType: 'RESUME' },
-          { key: 'sop', label: 'SOP', docType: 'SOP' },
-          { key: 'passport', label: 'Passport', docType: 'PASSPORT' },
-        ];
-
-        const missing = requiredFiles.filter((file) => !toSingleFile(files[file.key] as any));
-        const lorFiles = toFileArray(files.lorFiles as any);
-
-        if (editingId && !isId(editingId)) {
-          return resolve(res.status(400).json({ error: 'Invalid profileId' }));
-        }
-        // An edit may leave documents out to keep the ones already uploaded
-        if (!editingId && (missing.length > 0 || lorFiles.length === 0)) {
-          return resolve(res.status(400).json({ error: 'Missing required documents or LOR files' }));
-        }
-
-        try {
-          const db = await getDatabase();
-          const profileCollection = await getPreferredCollection(db, PROFILE_COLLECTIONS);
-          const docCollection = await getPreferredCollection(db, DOC_COLLECTIONS);
-
-          const details = { fullName, mobile, email, aadhar, updatedAt: new Date() };
-          let profileId: ObjectId;
-
-          if (editingId) {
-            const existing = await db.collection(profileCollection).findOne({ _id: new ObjectId(editingId), ...ownOnly });
-            if (!existing) {
-              return resolve(res.status(404).json({ error: 'Profile not found' }));
-            }
-            profileId = existing._id;
-            await db.collection(profileCollection).updateOne({ _id: profileId }, { $set: details });
-
-            // Newly uploaded documents replace the old ones of the same type
-            const replaced = requiredFiles.filter(file => toSingleFile(files[file.key] as any)).map(file => file.docType);
-            if (lorFiles.length > 0) replaced.push('LOR');
-            await db.collection(docCollection).deleteMany({
-              docType: { $in: replaced },
-              ...(await docsFilter(db, profileCollection, existing))
-            });
-          } else {
-            // Tie older documents to the existing profile before this counselor has two
-            const existing = await db.collection(profileCollection).find({ counselorId }).limit(2).toArray();
-            if (existing.length === 1) {
-              await db.collection(docCollection).updateMany(
-                { profileId: null, counselorId },
-                { $set: { profileId: existing[0]._id } }
-              );
-            }
-
-            const created = await db.collection(profileCollection).insertOne({
-              counselorId,
-              ...details,
-              status: 'Pending',
-              createdAt: new Date()
-            });
-            profileId = created.insertedId;
-          }
-
-          const storeFile = async (file: FormidableFile, docType: string) => {
-            const buffer = fs.readFileSync(file.filepath);
-            const docData = {
-              profileId,
-              counselorId,
-              docType,
-              fileName: file.originalFilename || 'document',
-              mimeType: file.mimetype || 'application/octet-stream',
-              size: file.size,
-              data: buffer,
-              uploadedAt: new Date(),
-            };
-            await db.collection(docCollection).insertOne(docData);
-            fs.unlinkSync(file.filepath);
-          };
-
-          for (const file of requiredFiles) {
-            const uploadFile = toSingleFile(files[file.key] as any);
-            if (uploadFile) {
-              await storeFile(uploadFile, file.docType);
-            }
-          }
-
-          for (const lorFile of lorFiles) {
-            await storeFile(lorFile, 'LOR');
-          }
-
-          return resolve(res.status(200).json({ success: true, profileId: String(profileId) }));
-        } catch (storeError) {
-          console.error('Counselor upload error:', storeError);
-          return resolve(res.status(500).json({ error: 'Failed to store documents' }));
-        }
+    // Check that every file arrived completely before changing anything
+    const documents = [];
+    for (const file of files) {
+      const docId = new ObjectId(file.docId as string);
+      const chunks = await db.collection(CHUNK_COLLECTION)
+        .find({ docId, uploadedBy: user.id, pending: true })
+        .project({ n: 1, size: 1 })
+        .toArray();
+      const size = chunks.reduce((sum, chunk) => sum + chunk.size, 0);
+      const complete = chunks.length > 0 && chunks.every(chunk => chunk.n < chunks.length) && size === file.size;
+      if (!complete) {
+        return res.status(400).json({ error: 'A document did not upload completely. Please try again.' });
+      }
+      documents.push({
+        _id: docId,
+        counselorId: existing ? existing.counselorId : user.id,
+        docType: file.docType,
+        fileName: String(file.fileName || 'document').slice(0, 200),
+        mimeType: String(file.mimeType || 'application/octet-stream').slice(0, 100),
+        size,
+        chunks: chunks.length,
+        uploadedAt: new Date()
       });
-    });
+    }
+
+    const details = { fullName, mobile, email, aadhar, updatedAt: new Date() };
+    let profileId: ObjectId;
+    let replaced: ObjectId[] = [];
+
+    if (existing) {
+      profileId = existing._id;
+      // Newly uploaded documents replace the old ones of the same type
+      const old = await db.collection(docCollection)
+        .find({ docType: { $in: documents.map(doc => doc.docType) }, ...(await docsFilter(db, profileCollection, existing)) })
+        .project({ _id: 1 })
+        .toArray();
+      replaced = old.map(doc => doc._id);
+      await db.collection(profileCollection).updateOne({ _id: profileId }, { $set: details });
+    } else {
+      // Tie older documents to the existing profile before this counselor has two
+      const own = await db.collection(profileCollection).find({ counselorId: user.id }).limit(2).toArray();
+      if (own.length === 1) {
+        await db.collection(docCollection).updateMany(
+          { profileId: null, counselorId: user.id },
+          { $set: { profileId: own[0]._id } }
+        );
+      }
+
+      const created = await db.collection(profileCollection).insertOne({
+        counselorId: user.id,
+        ...details,
+        status: 'Pending',
+        createdAt: new Date()
+      });
+      profileId = created.insertedId;
+    }
+
+    if (documents.length > 0) {
+      await db.collection(docCollection).insertMany(documents.map(doc => ({ ...doc, profileId })));
+      await db.collection(CHUNK_COLLECTION).updateMany(
+        { docId: { $in: documents.map(doc => doc._id) } },
+        { $set: { pending: false } }
+      );
+    }
+    if (replaced.length > 0) await removeDocs(db, docCollection, { _id: { $in: replaced } });
+
+    return res.status(200).json({ success: true, profileId: String(profileId) });
   } catch (error) {
     console.error('Counselor profile API error:', error);
     return res.status(500).json({ error: 'Internal server error' });

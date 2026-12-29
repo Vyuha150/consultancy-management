@@ -24,6 +24,7 @@ import {
   FileText
 } from 'lucide-react';
 import { copyText } from '../lib/clipboard';
+import { MAX_FILE_MB, uploadFile } from '../lib/fileTransfer';
 import { UserRole } from '../types';
 
 interface Lead {
@@ -80,6 +81,7 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, refreshKey
     email: '',
     aadhar: ''
   });
+  const [uploadStatus, setUploadStatus] = useState('');
   const [docFiles, setDocFiles] = useState<Record<DocKey, File | null>>({
     marksheet: null,
     certificate: null,
@@ -514,30 +516,32 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, refreshKey
 
     setProfileUploading(true);
     try {
-      const formData = new FormData();
-      formData.append('fullName', profileData.fullName);
-      formData.append('mobile', profileData.mobile);
-      formData.append('email', profileData.email);
-      formData.append('aadhar', profileData.aadhar);
-      if (editingProfile) formData.append('profileId', editingProfile.id);
+      const selected = [
+        ...requiredDocs.map(key => ({ docType: key.toUpperCase(), file: docFiles[key] })),
+        ...lorFiles.map(file => ({ docType: 'LOR', file }))
+      ].filter((item): item is { docType: string; file: File } => Boolean(item.file));
 
-      requiredDocs.forEach((key) => {
-        const file = docFiles[key];
-        if (file) formData.append(key, file);
-      });
+      const tooBig = selected.find(({ file }) => file.size > MAX_FILE_MB * 1024 * 1024);
+      if (tooBig) throw new Error(`"${tooBig.file.name}" is too large. Each file can be up to ${MAX_FILE_MB} MB.`);
+      const empty = selected.find(({ file }) => file.size === 0);
+      if (empty) throw new Error(`"${empty.file.name}" is empty. Please choose the file again.`);
 
-      lorFiles.filter(Boolean).forEach((file) => {
-        formData.append('lorFiles', file as File);
-      });
+      const files = [];
+      for (const [index, { docType, file }] of selected.entries()) {
+        setUploadStatus(`Uploading ${index + 1} of ${selected.length}...`);
+        files.push({ docId: await uploadFile(file), docType, fileName: file.name, mimeType: file.type, size: file.size });
+      }
 
+      setUploadStatus('Saving...');
       const response = await fetch('/api/counselor-profile', {
         method: 'POST',
-        body: formData
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...profileData, profileId: editingProfile?.id, files })
       });
 
       if (!response.ok) {
         const data = await response.json().catch(() => null);
-        throw new Error(data?.error || (response.status === 413 ? 'These files are too large. Please upload smaller files.' : 'Upload failed'));
+        throw new Error(data?.error || 'Upload failed');
       }
 
       setProfileSuccess('Profile uploaded successfully.');
@@ -559,6 +563,7 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, refreshKey
       setProfileError(err?.message || 'Failed to upload profile.');
     } finally {
       setProfileUploading(false);
+      setUploadStatus('');
       fetchUserProfile();
     }
   };
@@ -886,7 +891,7 @@ const LeadManagement: React.FC<LeadManagementProps> = ({ onLeadClick, refreshKey
                     disabled={profileUploading}
                     className="px-6 py-2 bg-indigo-600 text-white rounded-xl text-sm font-bold hover:bg-indigo-700 disabled:opacity-60"
                   >
-                    {profileUploading ? 'Uploading...' : editingProfile ? 'Update Profile' : 'Create Profile'}
+                    {profileUploading ? uploadStatus || 'Uploading...' : editingProfile ? 'Update Profile' : 'Create Profile'}
                   </button>
                 </div>
               </div>
